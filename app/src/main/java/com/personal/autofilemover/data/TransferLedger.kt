@@ -8,12 +8,27 @@ import java.io.File
  * retention cleanup measures time spent in the destination folder even
  * if the file's original lastModified timestamp is older.
  */
-class TransferLedger(private val storageFile: File) {
+class TransferLedger(
+    private val storageFile: File,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES
+) {
     private val lock = Any()
+    @Volatile
+    var isCorrupted: Boolean = false
+        private set
+
     private val entries: MutableMap<String, Long> = loadInternal()
 
     fun recordTransfer(destinationPath: String, timestampMillis: Long) = synchronized(lock) {
-        entries[normalizePath(destinationPath)] = timestampMillis
+        val key = normalizePath(destinationPath)
+        entries[key] = timestampMillis
+        if (entries.size > maxEntries) {
+            pruneMissingLocked()
+            while (entries.size > maxEntries) {
+                val oldestKey = entries.entries.minByOrNull { it.value }?.key ?: break
+                entries.remove(oldestKey)
+            }
+        }
         saveInternal()
     }
 
@@ -31,7 +46,15 @@ class TransferLedger(private val storageFile: File) {
         }
     }
 
+    fun size(): Int = synchronized(lock) { entries.size }
+
     fun pruneMissingFiles() = synchronized(lock) {
+        if (pruneMissingLocked()) {
+            saveInternal()
+        }
+    }
+
+    private fun pruneMissingLocked(): Boolean {
         val iterator = entries.entries.iterator()
         var changed = false
         while (iterator.hasNext()) {
@@ -41,9 +64,7 @@ class TransferLedger(private val storageFile: File) {
                 changed = true
             }
         }
-        if (changed) {
-            saveInternal()
-        }
+        return changed
     }
 
     private fun normalizePath(path: String): String {
@@ -53,12 +74,21 @@ class TransferLedger(private val storageFile: File) {
     private fun loadInternal(): MutableMap<String, Long> {
         val map = mutableMapOf<String, Long>()
         if (!storageFile.exists()) return map
-        runCatching {
+        val result = runCatching {
             val root = JSONObject(storageFile.readText(Charsets.UTF_8))
             val keys = root.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
                 map[key] = root.getLong(key)
+            }
+        }
+        if (result.isFailure) {
+            isCorrupted = true
+            runCatching {
+                val backup = File(storageFile.parentFile, "${storageFile.name}.corrupt")
+                if (!backup.exists()) {
+                    storageFile.copyTo(backup, overwrite = false)
+                }
             }
         }
         return map
@@ -76,5 +106,9 @@ class TransferLedger(private val storageFile: File) {
             storageFile.writeText(root.toString(), Charsets.UTF_8)
             tmpFile.delete()
         }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ENTRIES = 10_000
     }
 }

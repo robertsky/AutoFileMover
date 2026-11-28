@@ -41,14 +41,21 @@ data class TransferRule(
         return "$extSummary transfer"
     }
 
-    fun validate(): String? {
+    fun validate(
+        allowedRoots: List<String> = DEFAULT_ALLOWED_ROOTS,
+        forbiddenPaths: List<String> = emptyList()
+    ): String? {
         val src = sourceDir.trim()
         val dst = destinationDir.trim()
         if (src.isBlank()) return "Source folder is required."
         if (dst.isBlank()) return "Destination folder is required."
         if (extensions.isEmpty()) return "Specify at least one file type (e.g. pdf, jpg, or *)."
-        val canonicalSrc = runCatching { File(src).canonicalPath }.getOrDefault(src)
-        val canonicalDst = runCatching { File(dst).canonicalPath }.getOrDefault(dst)
+
+        validateFolderPath(src, "Source folder", allowedRoots, forbiddenPaths)?.let { return it }
+        validateFolderPath(dst, "Destination folder", allowedRoots, forbiddenPaths)?.let { return it }
+
+        val canonicalSrc = canonicalizePath(src)
+        val canonicalDst = canonicalizePath(dst)
         if (canonicalSrc.equals(canonicalDst, ignoreCase = true)) {
             return "Source and destination folders must be different."
         }
@@ -56,6 +63,137 @@ data class TransferRule(
             return "Retention period must be greater than 0."
         }
         return null
+    }
+
+    companion object {
+        val DEFAULT_ALLOWED_ROOTS = listOf("/storage/emulated/0", "/storage")
+
+        private val PROTECTED_SUBPATHS = listOf(
+            "Android/data",
+            "Android/obb"
+        )
+
+        fun canonicalizePath(path: String): String {
+            return runCatching { File(path).canonicalPath }
+                .getOrDefault(path)
+                .replace('\\', '/')
+                .trimEnd('/')
+        }
+
+        private fun normalizeRaw(path: String): String = path.replace('\\', '/').trimEnd('/')
+
+        fun validateFolderPath(
+            rawPath: String,
+            label: String,
+            allowedRoots: List<String> = DEFAULT_ALLOWED_ROOTS,
+            forbiddenPaths: List<String> = emptyList()
+        ): String? {
+            if (rawPath.contains('\u0000')) {
+                return "$label contains an invalid character."
+            }
+            val segments = rawPath.replace('\\', '/').split('/')
+            if (segments.any { it == ".." }) {
+                return "$label must not contain parent directory traversal ('..')."
+            }
+
+            val canonical = canonicalizePath(rawPath)
+            val normalizedRaw = normalizeRaw(rawPath)
+
+            // Reject explicitly forbidden paths (e.g. app private filesDir)
+            for (forbidden in forbiddenPaths) {
+                val canonicalForbidden = canonicalizePath(forbidden)
+                if (canonicalForbidden.isNotEmpty() && isSameOrChild(canonical, canonicalForbidden)) {
+                    return "$label cannot point to a protected app directory."
+                }
+            }
+
+            // Enforce allowed storage roots if provided
+            if (allowedRoots.isNotEmpty()) {
+                val matchedRoot = allowedRoots.firstOrNull { root ->
+                    val canonicalRoot = canonicalizePath(root)
+                    val rawRoot = normalizeRaw(root)
+                    isSameOrChild(canonical, canonicalRoot) || isSameOrChild(normalizedRaw, rawRoot)
+                } ?: return "$label must be inside external storage."
+
+                val canonicalRoot = canonicalizePath(matchedRoot)
+                if (canonical.equals(canonicalRoot, ignoreCase = true)) {
+                    return "$label cannot be the storage root itself. Choose a specific subfolder."
+                }
+
+                // Also disallow /storage/emulated or /storage/<volume> root directly
+                if (normalizedRaw.equals("/storage/emulated", ignoreCase = true) ||
+                    normalizedRaw.equals("/storage/emulated/0", ignoreCase = true) ||
+                    normalizedRaw.equals("/storage", ignoreCase = true)
+                ) {
+                    return "$label cannot be the storage root itself. Choose a specific subfolder."
+                }
+
+                // Disallow protected Android app-data directories
+                for (sub in PROTECTED_SUBPATHS) {
+                    val protectedPath = "$canonicalRoot/$sub"
+                    if (isSameOrChild(canonical, protectedPath)) {
+                        return "$label cannot target protected system folder ($sub)."
+                    }
+                }
+            }
+
+            return null
+        }
+
+        private fun isSameOrChild(path: String, parent: String): Boolean {
+            if (path.equals(parent, ignoreCase = true)) return true
+            return path.startsWith("$parent/", ignoreCase = true)
+        }
+
+        /**
+         * Returns true if adding/updating [candidate] alongside [existingRules] creates a
+         * directed transfer cycle (e.g., A -> B and B -> A) for overlapping file extensions.
+         */
+        fun wouldCreateCycle(
+            candidate: TransferRule,
+            existingRules: List<TransferRule>
+        ): Boolean {
+            val allRules = existingRules.filterNot { it.id == candidate.id } + candidate
+            val targetSrc = canonicalizePath(candidate.sourceDir).lowercase()
+            val startDst = canonicalizePath(candidate.destinationDir).lowercase()
+
+            if (startDst == targetSrc) return true
+
+            val adjacency = allRules.groupBy { canonicalizePath(it.sourceDir).lowercase() }
+
+            // DFS carrying the set of extensions that could still flow from candidate
+            val visited = mutableSetOf<Pair<String, Set<String>>>()
+            val stack = ArrayDeque<Pair<String, Set<String>>>()
+            val initialExts = candidate.extensions.map { it.lowercase() }.toSet()
+            stack.addLast(startDst to initialExts)
+
+            while (stack.isNotEmpty()) {
+                val (currentDir, activeExts) = stack.removeLast()
+                if (activeExts.isEmpty()) continue
+                if (!visited.add(currentDir to activeExts)) continue
+
+                val outgoing = adjacency[currentDir].orEmpty()
+                for (edge in outgoing) {
+                    val overlap = intersectExtensions(activeExts, edge.extensions)
+                    if (overlap.isEmpty()) continue
+                    val nextDir = canonicalizePath(edge.destinationDir).lowercase()
+                    if (nextDir == targetSrc) return true
+                    stack.addLast(nextDir to overlap)
+                }
+            }
+            return false
+        }
+
+        private fun intersectExtensions(a: Set<String>, bList: List<String>): Set<String> {
+            val b = bList.map { it.lowercase() }.toSet()
+            if (a.isEmpty() || b.isEmpty()) return emptySet()
+            return when {
+                "*" in a && "*" in b -> setOf("*")
+                "*" in a -> b
+                "*" in b -> a
+                else -> a intersect b
+            }
+        }
     }
 }
 

@@ -108,4 +108,25 @@ class FileTransferEngineTest {
         assertFalse(oldPdf.exists())
         assertTrue(File(dstDir, "old.pdf").exists())
     }
+
+    @Test
+    fun transferFile_rejectsFileOutsideRuleSourceDir() {
+        val srcDir = tempFolder.newFolder("source4")
+        val otherDir = tempFolder.newFolder("other4")
+        val dstDir = tempFolder.newFolder("dest4")
+        val ledger = TransferLedger(File(tempFolder.root, "ledger4.json"))
+        val engine = FileTransferEngine(ledger)
+
+        val rule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf")
+        )
+        val outsideFile = File(otherDir, "secret.pdf").apply { writeText("secret") }
+
+        val result = engine.transferFile(outsideFile, rule)
+        assertTrue(result is TransferResult.Skipped)
+        assertTrue(outsideFile.exists())
+        assertFalse(File(dstDir, "secret.pdf").exists())
+    }
 }

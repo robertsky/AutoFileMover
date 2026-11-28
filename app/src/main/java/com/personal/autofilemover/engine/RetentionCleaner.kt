@@ -5,37 +5,45 @@ import com.personal.autofilemover.data.TransferLedger
 import com.personal.autofilemover.model.LogType
 import com.personal.autofilemover.model.TransferRule
 import java.io.File
+import java.nio.file.Files
 
 class RetentionCleaner(
     private val ledger: TransferLedger,
     private val logRepository: ActivityLogRepository? = null,
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val ioLock: Any = Any(),
     private val onFileDeleted: (deletedFile: File) -> Unit = {}
 ) {
-    private val lock = Any()
-
-    fun cleanExpiredFiles(rules: List<TransferRule>): Int = synchronized(lock) {
-        var deletedCount = 0
+    fun cleanExpiredFiles(rules: List<TransferRule>): Int = synchronized(ioLock) {
         val now = nowProvider()
+        if (ledger.isCorrupted) {
+            logRepository?.append(
+                LogType.ERROR,
+                "Auto-delete paused: transfer ledger is corrupted.",
+                now
+            )
+            return 0
+        }
+
+        var deletedCount = 0
 
         for (rule in rules) {
             if (!rule.enabled) continue
             val retentionMillis = rule.retentionMillis() ?: continue
             val destDir = File(rule.destinationDir)
-            if (!destDir.exists() || !destDir.isDirectory) continue
+            if (!destDir.exists() || !destDir.isDirectory || Files.isSymbolicLink(destDir.toPath())) {
+                continue
+            }
 
             val files = destDir.listFiles() ?: continue
             for (file in files) {
+                if (Files.isSymbolicLink(file.toPath())) continue
                 if (!file.isFile) continue
                 if (FileMatcher.isTemporaryOrHidden(file.name)) continue
 
-                val trackedInLedger = ledger.contains(file.absolutePath)
-                if (!trackedInLedger && !FileMatcher.matches(file.name, rule.extensions)) {
-                    continue
-                }
-
-                val referenceTime = ledger.getArrivalTime(file.absolutePath) ?: file.lastModified()
-                if (now - referenceTime >= retentionMillis) {
+                // Only auto-delete files explicitly tracked in TransferLedger
+                val arrivalTime = ledger.getArrivalTime(file.absolutePath) ?: continue
+                if (now - arrivalTime >= retentionMillis) {
                     if (file.delete()) {
                         ledger.remove(file.absolutePath)
                         deletedCount++

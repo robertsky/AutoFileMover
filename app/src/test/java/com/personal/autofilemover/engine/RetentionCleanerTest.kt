@@ -80,4 +80,60 @@ class RetentionCleanerTest {
         assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
         assertTrue(pdf.exists())
     }
+
+    @Test
+    fun cleanExpiredFiles_doesNotDeleteUntrackedMatchingFiles() {
+        val srcDir = tempFolder.newFolder("src3")
+        val dstDir = tempFolder.newFolder("dst3")
+        val ledger = TransferLedger(File(tempFolder.root, "ledger3.json"))
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 24 * oneHour })
+
+        val rule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        val preExistingPdf = File(dstDir, "important_existing.pdf").apply {
+            writeText("do not delete")
+            setLastModified(baseTime - 48 * oneHour)
+        }
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(preExistingPdf.exists())
+    }
+
+    @Test
+    fun cleanExpiredFiles_pausesWhenLedgerIsCorrupted() {
+        val srcDir = tempFolder.newFolder("src4")
+        val dstDir = tempFolder.newFolder("dst4")
+        val ledgerFile = File(tempFolder.root, "corrupt_ledger.json").apply {
+            writeText("{not valid json")
+        }
+        val ledger = TransferLedger(ledgerFile)
+        assertTrue(ledger.isCorrupted)
+        assertTrue(File(tempFolder.root, "corrupt_ledger.json.corrupt").exists())
+
+        val cleaner = RetentionCleaner(ledger, nowProvider = { 9_000_000_000_000L })
+        val rule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("*"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.MINUTES
+        )
+        val pdf = File(dstDir, "stay.pdf").apply {
+            writeText("stay")
+            setLastModified(1_000L)
+        }
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(pdf.exists())
+    }
 }

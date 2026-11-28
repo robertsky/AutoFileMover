@@ -27,13 +27,19 @@ class AutoFileMoverApp : Application() {
         super.onCreate()
         createNotificationChannel()
 
-        ruleRepository = RuleRepository(File(filesDir, "config.json"))
+        ruleRepository = RuleRepository(
+            storageFile = File(filesDir, "config.json"),
+            forbiddenPaths = listOf(filesDir.canonicalPath)
+        )
         transferLedger = TransferLedger(File(filesDir, "transfer_ledger.json"))
         activityLogRepository = ActivityLogRepository(File(filesDir, "activity_log.json"))
+
+        val sharedFileLock = Any()
 
         transferEngine = FileTransferEngine(
             ledger = transferLedger,
             logRepository = activityLogRepository,
+            ioLock = sharedFileLock,
             onFileMoved = { source, destination ->
                 MediaScannerConnection.scanFile(
                     this,
@@ -47,6 +53,7 @@ class AutoFileMoverApp : Application() {
         retentionCleaner = RetentionCleaner(
             ledger = transferLedger,
             logRepository = activityLogRepository,
+            ioLock = sharedFileLock,
             onFileDeleted = { deletedFile ->
                 MediaScannerConnection.scanFile(
                     this,

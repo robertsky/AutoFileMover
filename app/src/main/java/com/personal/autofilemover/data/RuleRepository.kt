@@ -10,7 +10,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-class RuleRepository(private val storageFile: File) {
+class RuleRepository(
+    private val storageFile: File,
+    private val allowedRoots: List<String> = TransferRule.DEFAULT_ALLOWED_ROOTS,
+    private val forbiddenPaths: List<String> = emptyList()
+) {
     private val lock = Any()
     private val _config = MutableStateFlow(loadInternal())
     val config: StateFlow<AppConfig> = _config.asStateFlow()
@@ -69,15 +73,15 @@ class RuleRepository(private val storageFile: File) {
             val rulesJson = root.optJSONArray("rules") ?: JSONArray()
             val rules = buildList {
                 for (i in 0 until rulesJson.length()) {
-                    val obj = rulesJson.getJSONObject(i)
-                    val extArray = obj.optJSONArray("extensions") ?: JSONArray()
-                    val extensions = buildList {
-                        for (j in 0 until extArray.length()) {
-                            val ext = extArray.optString(j).trim()
-                            if (ext.isNotEmpty()) add(ext)
+                    val parsed = runCatching {
+                        val obj = rulesJson.getJSONObject(i)
+                        val extArray = obj.optJSONArray("extensions") ?: JSONArray()
+                        val extensions = buildList {
+                            for (j in 0 until extArray.length()) {
+                                val ext = extArray.optString(j).trim()
+                                if (ext.isNotEmpty()) add(ext)
+                            }
                         }
-                    }
-                    add(
                         TransferRule(
                             id = obj.getString("id"),
                             name = obj.optString("name", ""),
@@ -91,7 +95,11 @@ class RuleRepository(private val storageFile: File) {
                             enabled = obj.optBoolean("enabled", true),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L)
                         )
-                    )
+                    }.getOrNull() ?: continue
+
+                    if (parsed.validate(allowedRoots = allowedRoots, forbiddenPaths = forbiddenPaths) == null) {
+                        add(parsed)
+                    }
                 }
             }
             AppConfig(monitoringEnabled = monitoringEnabled, rules = rules)
@@ -122,10 +130,17 @@ class RuleRepository(private val storageFile: File) {
             }
             put("rules", rulesArray)
         }
+        val serialized = root.toString(2)
+        if (storageFile.exists()) {
+            runCatching {
+                val backupFile = File(storageFile.parentFile, "${storageFile.name}.bak")
+                storageFile.copyTo(backupFile, overwrite = true)
+            }
+        }
         val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-        tmpFile.writeText(root.toString(2), Charsets.UTF_8)
+        tmpFile.writeText(serialized, Charsets.UTF_8)
         if (!tmpFile.renameTo(storageFile)) {
-            storageFile.writeText(root.toString(2), Charsets.UTF_8)
+            storageFile.writeText(serialized, Charsets.UTF_8)
             tmpFile.delete()
         }
     }

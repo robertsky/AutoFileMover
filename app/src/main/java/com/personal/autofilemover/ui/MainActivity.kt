@@ -394,6 +394,8 @@ private fun MainScreen(
     if (showRuleDialog) {
         RuleEditorDialog(
             initialRule = editingRule,
+            existingRules = config.rules,
+            forbiddenPaths = listOf(app.filesDir.canonicalPath),
             onDismiss = { showRuleDialog = false },
             onSave = { rule ->
                 val updated = app.ruleRepository.upsertRule(rule)
@@ -597,6 +599,8 @@ private fun ActivityLogRow(entry: ActivityLogEntry) {
 @Composable
 private fun RuleEditorDialog(
     initialRule: TransferRule?,
+    existingRules: List<TransferRule>,
+    forbiddenPaths: List<String>,
     onDismiss: () -> Unit,
     onSave: (TransferRule) -> Unit
 ) {
@@ -796,9 +800,11 @@ private fun RuleEditorDialog(
                         enabled = initialRule?.enabled ?: true,
                         createdAtMillis = initialRule?.createdAtMillis ?: System.currentTimeMillis()
                     )
-                    val validationError = candidate.validate()
+                    val validationError = candidate.validate(forbiddenPaths = forbiddenPaths)
                     if (validationError != null) {
                         errorMessage = validationError
+                    } else if (TransferRule.wouldCreateCycle(candidate, existingRules)) {
+                        errorMessage = "This rule would create a transfer loop with existing rules."
                     } else {
                         onSave(candidate)
                     }

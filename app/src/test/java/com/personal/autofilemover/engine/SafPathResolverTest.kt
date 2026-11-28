@@ -27,4 +27,43 @@ class SafPathResolverTest {
         )
         assertNull(SafPathResolver.resolveTreeUriString("content://invalid/uri"))
     }
+
+    @Test
+    fun resolveTreeUriString_preservesPlusSignLiterally() {
+        assertEquals(
+            "/storage/emulated/0/Download/A+B",
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FA+B"
+            )
+        )
+    }
+
+    @Test
+    fun resolveTreeUriString_rejectsUntrustedAuthorityAndTraversal() {
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.evil.provider/tree/primary%3ADownload"
+            )
+        )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%2F..%2F..%2Fdata"
+            )
+        )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/..%2Fetc%3Afoo"
+            )
+        )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%00evil"
+            )
+        )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/primary%3A%ZZ"
+            )
+        )
+    }
 }

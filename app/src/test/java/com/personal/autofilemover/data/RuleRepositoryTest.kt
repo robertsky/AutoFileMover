@@ -47,4 +47,39 @@ class RuleRepositoryTest {
         repo.deleteRule("rule-1")
         assertTrue(RuleRepository(file).getConfig().rules.isEmpty())
     }
+
+    @Test
+    fun loadInternal_skipsMalformedOrUnsafeRulesWithoutDroppingValidOnes() {
+        val file = File(tempFolder.root, "mixed_config.json")
+        file.writeText(
+            """
+            {
+              "monitoringEnabled": true,
+              "rules": [
+                {
+                  "id": "valid-1",
+                  "sourceDir": "/storage/emulated/0/Download",
+                  "destinationDir": "/storage/emulated/0/Documents/PDFs",
+                  "extensions": ["pdf"]
+                },
+                {
+                  "id": "unsafe-traversal",
+                  "sourceDir": "/storage/emulated/0/Download/../etc",
+                  "destinationDir": "/storage/emulated/0/Documents/PDFs",
+                  "extensions": ["pdf"]
+                },
+                {
+                  "missingRequiredFields": true
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val repo = RuleRepository(file)
+        val loaded = repo.getConfig()
+        assertTrue(loaded.monitoringEnabled)
+        assertEquals(1, loaded.rules.size)
+        assertEquals("valid-1", loaded.rules.first().id)
+    }
 }
