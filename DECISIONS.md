@@ -175,6 +175,11 @@ This document records durable architectural, technical, product, and workflow de
 
 ---
 
+### D22. Defer F-Droid Submission
+- **Status**: User-confirmed on 2026-11-29; included in the documentation delivery.
+- **Decision**: Do not pursue F-Droid inclusion for now. Keep the README privacy and Android backup clarification.
+- **Rationale**: User explicitly deferred F-Droid after the assessment. Remaining inclusion checks are reference findings, not active tasks.
+
 ## Proposals & Open Conflicts
 - **P2 (Proposed — Not Approved)**: Add recursive subfolder watching for nested source directories. *Do not implement unless explicitly requested.*
 - **Open Conflicts**: None currently recorded.

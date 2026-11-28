@@ -139,12 +139,12 @@ for key management and secret configuration.
 
 ## Privacy & Safety
 
-Because **All Files Access** (`MANAGE_EXTERNAL_STORAGE`) is a broad permission, AutoFileMover is designed with strict local-only safety guardrails:
-- **100% offline:** The app does not request the `INTERNET` permission, contains no analytics or telemetry, and never sends data off your device.
+Because **All Files Access** (`MANAGE_EXTERNAL_STORAGE`) is a broad permission, AutoFileMover includes these privacy and safety protections:
+- **Offline file operations:** The app moves and deletes files locally, does not request the `INTERNET` permission, and contains no analytics or telemetry. Android may back up rule settings as described below.
 - **Non-destructive defaults:** Auto-delete is disabled by default. Filename collisions are auto-renamed (`name (1).ext`) rather than overwritten, and temporary/in-progress files (`.tmp`, `.part`, `.crdownload`, `.pending-*`, hidden dotfiles) are ignored.
 - **Ledger-only retention cleanup:** When auto-delete is enabled, only files that AutoFileMover itself moved and recorded in its local ledger (with matching size and modification metadata) are eligible for deletion—unrelated files in the destination folder are left alone.
 - **Path & cycle protection:** System/app-private directories (`Android/data`, `Android/obb`) and cyclic rule loops (e.g., A → B → A) are blocked.
-- **Safe backup & restore:** Only your rule configuration is eligible for encrypted Android cloud backup; after a restore on a new device, monitoring and all restored rules start disabled until you review them and verify the folders exist.
+- **Safe backup & restore:** Depending on your device's backup settings, Android may send your rule configuration (including folder paths) to your configured backup provider or transfer it to another device. Cloud backup requires client-side encryption. The app's backup rules exclude moved files, transfer history, and activity logs. After a restore on a new device, monitoring and all restored rules start disabled until you review them and verify the folders exist.
 
 ## Known Limitations
 

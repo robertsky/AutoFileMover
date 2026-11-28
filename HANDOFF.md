@@ -1,45 +1,31 @@
-# Handoff Snapshot — AutoFileMover
+# Handoff Snapshot - AutoFileMover
 
-- **Status**: `ready-for-handoff`
-- **Updated**: 2026-11-29
-- **Project**: `D:/git/helper-andriod`; branch `master` (pushing `v1.0.1` release with D21 `FLAG_SECURE` removal to `origin` `git@github.com:robertsky/AutoFileMover.git`)
-- **Coordination**: No active agent editing after this checkpoint (single-editor workspace note, not an enforced lock).
-- **Quota / Credits**: Unknown (not exposed).
+- **Status**: `ready-for-handoff`; assessment and README clarification complete. User deferred F-Droid submission (D22, 2026-11-29); no active inclusion work.
+- **Project**: `D:/git/helper-andriod`, `master`, HEAD `3f2a902` (v1.0.1). Initially clean, including untracked files. No other agent editing; no pending processes. Quota unknown.
+- **Goal / acceptance**: Assess license/assets, dependencies, public source, build/signing, privacy and quality/history against https://f-droid.org/en/docs/Inclusion_Policy/; report gaps and verification limits. Completed as a qualified assessment, not F-Droid certification.
+- **Scope**: User authorized committing and pushing the Markdown files on 2026-11-29. No product code changes or F-Droid submission. Preserve D1-D22 and unapproved P2 (recursive watching).
 
-## Git & Workspace State
-- **Committed & pushed on `master`**:
-  - `62b618d` — D20 security remediations (`TransferLedger`, `FileTransferEngine`, `RetentionCleaner`, `TransferRule`, `.github/workflows/release.yml`, `gradle-wrapper.properties`, `app/proguard-rules.pro`, regression tests, `DECISIONS.md`)
-  - `23fce84` — CI fix invoking `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` on `ubuntu-24.04`
-- **Modified (uncommitted)**: None after `v1.0.1` release commit.
+## Findings at 3f2a902
+- **Overall**: Appears technically suitable; inclusion eligibility not established. Main gap: first visible commit `4f34ef7` is dated 2026-11-28. Three-month history absent. Policy exceptions need evidence of users, other maintained F-Droid apps, or event scope. Historical handoff documents author device testing only.
+- **License/assets**: GPLv3 LICENSE; README grants GPLv3-or-later. XML launcher shapes/vectors; no bundled font/media binaries found. Third-party rights/original authorship not independently certified.
+- **Dependencies**: Current release runtime graph resolves offline: AndroidX/Compose/WorkManager, Kotlin/coroutines, JetBrains annotations, Guava listenablefuture. Cached POMs declare Apache 2.0 (Guava inherits it from cached guava-parent 26.0-android, inspected). No proprietary SDK identified. Only tracked JAR is Gradle wrapper; no app JAR/AAR/SO/APK tracked. Google Maven/Maven Central plus plugin portal for plugins.
+- **Privacy**: Source manifest lacks INTERNET. Targeted source search found no ads/analytics/proprietary SDK/updater/executable downloader. Android backup can export config.json through platform backup. README now distinguishes local file operations from platform backup, including folder paths, encryption, and excluded file/history/log data. Backup does not establish a required proprietary dependency. No obvious Anti-Features found; scanner review outstanding.
+- **Build**: SDK 36/minSdk 30; unsigned release supported when all signing settings absent. CI uses Temurin 17. Local JDK 18 identifies Oracle Corporation; a compliant F-Droid build with a free JDK remains to be verified.
+- **Identity/quality**: applicationId `com.robertsky.autofilemover`, versionCode 2/versionName 1.0.1; useful native utility. Maintenance commitment, unique-value comparison, ID collisions/domain ownership not independently verified.
+- **Public source**: Git origin is GitHub robertsky/AutoFileMover. Anonymous access unverified: web fetch cache misses and REST connection refusal. These failures do not establish repository privacy.
 
-## Goal & Constraints
-- Remediate all 5 findings (AFM-2026-007 through AFM-2026-011) from the post-D18/D19 OWASP MASVS v2.1.0 security review and verify via JVM unit tests.
-- Do not commit, push, publish, dispatch CI, or expose signing secrets without explicit user approval. Preserve D1–D20; P2 remains unapproved.
+## Verification
+- **Passed**: Git branch/HEAD/status/history inspection and source/config/tracked-file review at current HEAD.
+- **Passed**: `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath --no-daemon --offline` (15s, exit 0); graph at `app/build/fdroid-dependencies.txt` (ignored), reviewed with cached POM licenses. Dependencies resolved; compilation not tested.
+- **Passed**: `git diff --check` after final handoff update.
+- **Access failures, superseded**: First log redirect outside workspace denied; first Gradle attempt denied cache lock access. Workspace log plus approved broader cache access succeeded.
+- **Not run**: Fresh build/tests/device test; F-Droid scanner/Linux build/reproducibility; external legal/asset provenance verification. Existing generated manifest is v1.0.0. Prior handoff's 36-test/build/device evidence covers `23fce84`, not HEAD.
+- Read AGENTS.md, HANDOFF.md, DECISIONS.md. D20's uncommitted status in DECISIONS.md is stale: history records commit `62b618d`; left unchanged in this assessment.
 
-## Verification Evidence
-### Passed (Current Working Tree)
-- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat testDebugUnitTest --no-daemon --offline`: **36 / 36 passed** (0 failed, 0 errors, 0 skipped) across `RuleRepositoryTest` (9), `FileMatcherTest` (3), `FileTransferEngineTest` (5), `RetentionCleanerTest` (11), `SafPathResolverTest` (3), `TransferRuleSecurityTest` (4), `FolderWatcherManagerTest` (1).
-- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; $env:REQUIRE_RELEASE_SIGNING = 'true'; .\gradlew.bat assembleRelease assembleDebug --no-daemon --offline`: **BUILD SUCCESSFUL** (59s; includes `lintVitalRelease` & R8 shrinking):
-  - `app/build/outputs/apk/release/app-release.apk` (2,219,359 bytes)
-  - `app/build/outputs/apk/debug/app-debug.apk` (23,737,993 bytes)
-- **Release APK verification (`apksigner` + `aapt dump badging`)**:
-  - `Verified using v2 scheme (APK Signature Scheme v2): true`, 4096-bit RSA, SHA-256 `15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c` (matches D19 & `release.yml`).
-  - `package: name='com.robertsky.autofilemover' versionCode='1' versionName='1.0.0'`, `application-debuggable` absent.
-- **GitHub Actions Release (`v1.0.0`)**:
-  - Workflow run `46166120086` (`release.yml` on tag `v1.0.0` / commit `23fce84`) **passed** in 3m2s (tests, keystore decode, signed release build, pinned cert/package/non-debuggable verification, release publication, and temp keystore cleanup).
-  - Published: `https://github.com/robertsky/AutoFileMover/releases/tag/v1.0.0` (`app-release.apk` 2,219,359 bytes, SHA-256 `c0e394f63dd3ad191afb9508acf2c660d61adc8624de0ccd88d0771c72172152`, + `SHA256SUMS.txt`).
-- **On-device smoke test on Pixel 11 Pro (Android 17 / API 37)** via updated Wi-Fi ADB in `local.properties`:
-  - Installed D20-hardened `app-debug.apk` in-place (`adb install -r`) preserving existing user `config.json` + `.mac` and encrypted `transfer_ledger.json` / `activity_log.json`.
-  - Cold-launched `MainActivity` cleanly (`TotalTime: 448ms`, PID running, `FLAG_SECURE` active, zero `AndroidRuntime` crashes).
-  - **Checkpoint covered**: `23fce84` (`v1.0.0`).
-
-### Failed / Not Run
-- **Failed**: Run `46165960674` failed on `sdkmanager: command not found` on `ubuntu-24.04` (fixed in `23fce84`, superseded by passing run `46166120086`).
-- **Not Run**: Installing the signed `app-release.apk` on Pixel 11 Pro (held back intentionally because the phone currently has the debug build with saved user rules; switching requires a one-time uninstall).
-
-## Pending Processes & Next Concrete Action
-- **Running processes**: None.
-- **Next concrete action**: Whenever ready to switch Pixel 11 Pro from debug to the signed `v1.0.0` release build, note your rules, uninstall `com.robertsky.autofilemover`, and install `app/build/outputs/apk/release/app-release.apk` (or download from GitHub Releases `v1.0.0`).
-
-## Resume Prompt
-> Read `AGENTS.md`, `HANDOFF.md`, and `DECISIONS.md`, confirm Git state, then build/verify the D20 security remediations (`assembleRelease` / `testDebugUnitTest`) and commit once approved.
+## Changes / next action
+- Follow-up request: "just fix the readme". Completed the privacy/backup clarification in README.md against both backup XML allowlists. No broader submission work requested.
+- Tracked changes: README.md, HANDOFF.md assessment notes, and DECISIONS.md (D22: user deferred F-Droid submission).
+- Verification for README edit: reviewed `git diff -- README.md` against `backup_rules.xml` and `data_extraction_rules.xml`; `git diff --check` passed. Tests not run for this documentation-only change.
+- Delivery in progress: review and commit README.md, HANDOFF.md and DECISIONS.md, then push `master` to `origin`. Inspect `git log -1`, `git status --short`, and `git ls-remote origin refs/heads/master` if interrupted. No push started at this checkpoint.
+- User is not pursuing F-Droid for now. Keep the README clarification; remaining F-Droid gaps are reference findings only.
+- Resume prompt: Read AGENTS.md, HANDOFF.md and DECISIONS.md, confirm Git state and documentation delivery status.
