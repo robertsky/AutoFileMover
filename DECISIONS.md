@@ -127,6 +127,11 @@ This document records durable architectural, technical, product, and workflow de
 - **Decision**: Adopt `AGENTS.md` at the repository root and standardize the handoff and decision log filenames to `HANDOFF.md` (renamed from `handsoff.md`) and `DECISIONS.md` (renamed from `decisions.md`).
 - **Rationale**: Ensures every agent session follows consistent resume, verification, recoverability, and handoff rules without relying on chat history.
 
+### D15. Application ID Update
+- **Status**: **Implemented (Uncommitted)** (requested by user on 2026-11-28).
+- **Decision**: Change `applicationId` in `app/build.gradle.kts` from `com.personal.autofilemover` to `com.robertsky.autofilemover`, keeping `namespace` and Kotlin source packages at `com.personal.autofilemover`.
+- **Rationale**: Uses the author's personal reverse-domain identifier for the installed Android app while avoiding unnecessary source-package churn. Note that Android treats the new `applicationId` as a separate app from any prior `com.personal.autofilemover` installation.
+
 ---
 
 ## Proposals & Open Conflicts

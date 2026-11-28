@@ -9,12 +9,14 @@
 - **Branch**: `master`
 - **Last Verified Code Commit**: `b5d3e93` — *Harden local storage integrity, path boundaries, TOCTOU guards, backup rules, and UI security* (followed by the docs commit adding `AGENTS.md` and aligning `HANDOFF.md` / `DECISIONS.md`)
 - **Modified (uncommitted)**:
-  - `app/build.gradle.kts` (`compileSdk = 36`, `targetSdk = 36`)
+  - `app/build.gradle.kts` (`compileSdk = 36`, `targetSdk = 36`, `applicationId = "com.robertsky.autofilemover"`)
   - `build.gradle.kts` (AGP `8.7.3` -> `8.9.1`)
   - `gradle/wrapper/gradle-wrapper.properties` (Gradle `8.9` -> `8.11.1`)
   - `app/src/main/java/com/personal/autofilemover/ui/MainActivity.kt` (added `enableEdgeToEdge()`)
   - `app/src/main/java/com/personal/autofilemover/receiver/BootReceiver.kt` (schedule `MaintenanceWorker` first; catch `ForegroundServiceStartNotAllowedException` and log error)
+  - `DECISIONS.md` (added D15 for `applicationId` change)
 - **Untracked**:
+  - `LICENSE`
   - `README.md`
 
 ## Goal
@@ -31,10 +33,11 @@ Verify and complete the Android 16 (API 36) target SDK upgrade for **AutoFileMov
 - Preserve all uncommitted and untracked work; do not reset, clean, stash, commit, push, deploy, or publish without explicit user approval.
 
 ## Relevant Decisions
-See `DECISIONS.md` (D1–D14), especially:
+See `DECISIONS.md` (D1–D15), especially:
 - **D1**: `minSdk = 30`, `compileSdk = 36`, `targetSdk = 36` (API 36 edits currently uncommitted in working tree).
 - **D9–D13**: Path/symlink/TOCTOU hardening, KeyStore AES-256-GCM encrypted ledger/log, KeyStore HMAC-SHA256 config sidecars, encrypted backup rules, `FLAG_SECURE` (committed at `b5d3e93`).
 - **D14**: Adopted `AGENTS.md` workflow and canonical `HANDOFF.md` / `DECISIONS.md` filenames.
+- **D15**: Updated `applicationId` to `com.robertsky.autofilemover` (keeping `namespace` at `com.personal.autofilemover`).
 - Proposals P1 (release signing keystore) and P2 (recursive subfolder watching) are **not approved**.
 
 ## Verification Evidence

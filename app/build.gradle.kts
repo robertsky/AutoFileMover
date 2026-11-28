@@ -9,7 +9,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.personal.autofilemover"
+        applicationId = "com.robertsky.autofilemover"
         minSdk = 30
         targetSdk = 36
         versionCode = 1
