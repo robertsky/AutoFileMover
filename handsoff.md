@@ -1,17 +1,18 @@
 # Handoff Document — AutoFileMover Android App
 
 ## Current Status
-- **Phase**: Complete — Core app implemented, unit tests passing, debug APK built and ready to sideload
+- **Phase**: Security-hardened & backup-safe — Core app implemented, security audit remedies applied, scoped backup with post-restore disable & directory verification added, all 20 unit tests passing
 - **Last Updated**: 2026-11-28
 
 ## Build & Verification Results
-- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **10 / 10 passed** (0 failures, 0 errors, 0 skipped):
+- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **20 / 20 passed** (0 failures, 0 errors, 0 skipped):
   - `FileMatcherTest` (3 tests): extension parsing, case-insensitivity/wildcard matching, hidden/temp file exclusion
-  - `FileTransferEngineTest` (3 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`), `transferExistingFiles` & `forceIncludeExisting` behavior
-  - `RetentionCleanerTest` (2 tests): expired file deletion using ledger arrival time + unrelated file protection, disabled auto-delete behavior
-  - `RuleRepositoryTest` (1 test): JSON persistence round-trip (`upsert`, `toggle`, `delete`, `monitoringEnabled`, `transferExistingFiles`, `createdAtMillis`)
-  - `SafPathResolverTest` (1 test): SAF tree URI resolution for primary, home, and external volumes
-- **Debug APK (`./gradlew.bat assembleDebug`)**: Built cleanly at `app/build/outputs/apk/debug/app-debug.apk` (~23.5 MB)
+  - `FileTransferEngineTest` (4 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`), `transferExistingFiles` & `forceIncludeExisting` behavior, out-of-directory source file rejection
+  - `RetentionCleanerTest` (4 tests): expired tracked file deletion + unrelated file protection, disabled auto-delete behavior, untracked pre-existing file protection, corrupted-ledger fail-safe pause
+  - `RuleRepositoryTest` (3 tests): JSON persistence round-trip, partial corruption / unsafe rule filtering on load, `disableAllForRestore()` disabling monitoring & all rules
+  - `SafPathResolverTest` (3 tests): SAF tree URI resolution for primary/home/external volumes, literal `+` preservation, untrusted authority & traversal/null-byte/malformed-encoding rejection
+  - `TransferRuleSecurityTest` (3 tests): path boundary enforcement (storage root, `Android/data`, traversal, app-private paths), direct/transitive/disjoint cycle detection, missing-directory check & safe creation
+- **Debug APK (`./gradlew.bat assembleDebug`)**: Rebuild with `assembleDebug` before sideloading to include the latest security & backup-restore changes (`app/build/outputs/apk/debug/app-debug.apk`).
 
 ## Local Environment
 - **Workspace**: `d:\git\helper-andriod`
@@ -20,14 +21,15 @@
 - **Gradle Wrapper**: `gradlew.bat` (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
 
 ## Implemented Components
-- `app/src/main/AndroidManifest.xml`: Permissions (`MANAGE_EXTERNAL_STORAGE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), `FileWatcherService` (`specialUse`), `BootReceiver`.
-- `model/TransferRule.kt`: `TransferRule`, `RetentionUnit` (Minutes/Hours/Days), `AppConfig`, `ActivityLogEntry`.
-- `data/RuleRepository.kt`, `data/TransferLedger.kt`, `data/ActivityLogRepository.kt`: Atomic JSON storage in app internal storage (`filesDir`).
-- `engine/FileMatcher.kt`, `engine/FileTransferEngine.kt`, `engine/RetentionCleaner.kt`, `engine/SafPathResolver.kt`: Pure JVM-testable transfer, matching, retention cleanup, and SAF path resolution logic.
-- `service/FolderWatcherManager.kt`, `service/FileWatcherService.kt`: Kernel `FileObserver` (`CLOSE_WRITE | MOVED_TO`) + 60-second retention cleanup loop + persistent notification.
+- `app/src/main/AndroidManifest.xml` + `res/xml/data_extraction_rules.xml` + `res/xml/backup_rules.xml`: Permissions (`MANAGE_EXTERNAL_STORAGE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), `FileWatcherService` (`specialUse`), `BootReceiver`, and scoped `RuleBackupAgent` backing up only `config.json`.
+- `backup/RuleBackupAgent.kt`: Post-restore hook (`onRestoreFinished`) that disables monitoring and all restored rules and sets a local-only `restore_pending.flag`.
+- `model/TransferRule.kt`: `TransferRule`, `MissingDirectories`, `RetentionUnit` (Minutes/Hours/Days), `AppConfig`, `ActivityLogEntry`, path boundary validation, cycle detection (`wouldCreateCycle`), and safe directory verification/creation.
+- `data/RuleRepository.kt`, `data/TransferLedger.kt`, `data/ActivityLogRepository.kt`: Atomic JSON storage in app internal storage (`filesDir`) with per-rule fault isolation, `.bak` / `.corrupt` safety backups, and a 10,000-entry ledger cap.
+- `engine/FileMatcher.kt`, `engine/FileTransferEngine.kt`, `engine/RetentionCleaner.kt`, `engine/SafPathResolver.kt`: Pure JVM-testable transfer, matching, ledger-only retention cleanup, symlink/TOCTOU-safe NIO moves, shared `ioLock`, and hardened SAF path resolution.
+- `service/FolderWatcherManager.kt`, `service/FileWatcherService.kt`: Kernel `FileObserver` (`CLOSE_WRITE | MOVED_TO`) with in-flight deduplication, `Semaphore(16)` concurrency cap, 60-second retention cleanup loop, and persistent notification.
 - `worker/MaintenanceWorker.kt`: 15-minute WorkManager safety-net scan & cleanup.
 - `receiver/BootReceiver.kt`: Auto-restarts monitoring after device reboot or app update.
-- `ui/MainActivity.kt`: Minimal Jetpack Compose Material 3 UI with permission prompts, monitoring switch, rule CRUD + folder picker + retention controls, manual Scan/Clean buttons, and recent activity log.
+- `ui/MainActivity.kt`: Minimal Jetpack Compose Material 3 UI with permission prompts, post-restore review banner (`RestoreReviewCard`), missing-folder indicators & creation/update prompt (`MissingDirectoriesDialog`), monitoring switch, rule CRUD with path/cycle validation, manual Scan/Clean buttons, and recent activity log.
 
 ## Sideloading & Testing on Pixel 4a / 7a / 11 Pro
 1. **Option A — Install via ADB over USB** (using local SDK `adb.exe`):

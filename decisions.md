@@ -58,3 +58,25 @@ This document records architectural, technical, and product decisions made while
   - When `transferExistingFiles` is `true`, existing matching files are transferred immediately on save and during periodic/startup scans.
   - Provide an explicit **Move Existing** action button on each rule card (and a top-bar **Scan** button) so the user can transfer existing matching files on demand at any time.
 - **Rationale**: Gives the user full control over whether a rule applies strictly to newly created files or also sweeps pre-existing files, both automatically and on demand.
+
+## D9. Security Hardening: Path Validation, Symlink/TOCTOU Protection & Cycle Detection
+- **Decision**:
+  - **SAF & Path Boundaries**: Restrict `SafPathResolver` to `content://com.android.externalstorage.documents/tree/`, replace `URLDecoder` with strict RFC 3986 percent-decoding (preserving `+` literally), validate volume names (`^[A-Za-z0-9_-]+$`), and reject `.` / `..` / `\` / null bytes. Enforce external storage root boundaries in `TransferRule.validate()` (and on load in `RuleRepository`), blocking storage roots (`/storage/emulated/0`), `Android/data`, `Android/obb`, traversal segments, and app-private `filesDir`.
+  - **Cycle Prevention**: Reject rules that would create direct or transitive transfer loops for overlapping extensions (`TransferRule.wouldCreateCycle()`).
+  - **Symlink & TOCTOU Hardening**: Reject symbolic links in `FileTransferEngine`, `RetentionCleaner`, and `FolderWatcherManager`; verify source files reside directly inside `rule.sourceDir`; replace `renameTo` with non-overwriting `Files.move` + bounded collision retries (`MAX_COLLISION_ATTEMPTS`, `MAX_RACE_RETRIES`); use `CREATE_NEW` + `NOFOLLOW_LINKS` for the copy fallback; record ledger entries before deleting the source file.
+  - **Concurrency & Resource Limits**: Share a single `ioLock` between `FileTransferEngine` and `RetentionCleaner` in `AutoFileMoverApp` to prevent move-vs-delete races; deduplicate in-flight `FileObserver` events and cap concurrent transfers (`Semaphore(16)`) in `FolderWatcherManager`; cap `TransferLedger` at `10,000` entries with automatic pruning/eviction; enable `isMinifyEnabled = true` and `isShrinkResources = true` for release builds.
+- **Rationale**: Because the app holds `MANAGE_EXTERNAL_STORAGE` and automates file moves and deletions, strict path confinement, symlink/TOCTOU defense, and bounded concurrency minimize the blast radius of misconfiguration or adversarial files in shared folders like `Download`.
+
+## D10. Ledger-Only Retention Cleanup & Corruption Fail-Safe (Updates D5)
+- **Decision**:
+  - Restrict `RetentionCleaner` to delete **only** files explicitly tracked in `transfer_ledger.json` (removing the fallback to `file.lastModified()` for untracked files).
+  - If `transfer_ledger.json` fails to parse, mark the ledger corrupted (`isCorrupted = true`), preserve a `.corrupt` backup, and pause all auto-deletion instead of silently resetting to an empty map.
+  - Isolate per-rule JSON parsing in `RuleRepository` and write a `config.json.bak` backup before overwriting.
+- **Rationale**: Prevents accidental deletion of pre-existing user files in shared destination folders (such as `Documents`) and avoids immediate deletion of recently moved files if the ledger is ever corrupted.
+
+## D11. Scoped Rule Backup & Safe Post-Restore Review
+- **Decision**:
+  - Keep `android:allowBackup="true"` with `android:fullBackupOnly="true"` and allowlist-only XML rules (`data_extraction_rules.xml` for API 31+, `backup_rules.xml` for API 30) that back up **only** `config.json` (excluding `transfer_ledger.json`, `activity_log.json`, and temp/backup files).
+  - Register `RuleBackupAgent` (`android:backupAgent=".backup.RuleBackupAgent"`). In `onRestoreFinished()`, disable `monitoringEnabled` and every restored rule (`RuleRepository.disableAllForRestore()`), and write a local-only `restore_pending.flag`.
+  - In `MainActivity`, display a **Backup Restored — Rules Paused** banner when `restore_pending.flag` is present, check whether each rule's source and destination directories exist on the device (`TransferRule.checkMissingDirectories()`), highlight missing folders on `RuleCard`, and prompt the user via `MissingDirectoriesDialog` to either **Create Folder(s)** (safely validated via `createMissingDirectories()`) or **Update Rule** before enabling any rule with missing folders.
+- **Rationale**: Preserves user convenience for migrating rules across devices without leaking personal file history into cloud backups or allowing restored rules to silently move/delete files on an unverified directory layout.
