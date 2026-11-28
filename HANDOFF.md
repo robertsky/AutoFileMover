@@ -1,7 +1,7 @@
 # Handoff Snapshot - AutoFileMover
 
 - **Status**: `ready-for-handoff`; assessment and README clarification complete. User deferred F-Droid submission (D22, 2026-11-29); no active inclusion work.
-- **Project**: `D:/git/helper-andriod`, `master`, HEAD `3f2a902` (v1.0.1). Initially clean, including untracked files. No other agent editing; no pending processes. Quota unknown.
+- **Project**: `D:/git/helper-andriod`, `master`. App checkpoint `3f2a902` (v1.0.1); documentation delivery `e619fed` committed and pushed to `origin/master`. No other agent editing; no pending processes. Quota unknown.
 - **Goal / acceptance**: Assess license/assets, dependencies, public source, build/signing, privacy and quality/history against https://f-droid.org/en/docs/Inclusion_Policy/; report gaps and verification limits. Completed as a qualified assessment, not F-Droid certification.
 - **Scope**: User authorized committing and pushing the Markdown files on 2026-11-29. No product code changes or F-Droid submission. Preserve D1-D22 and unapproved P2 (recursive watching).
 
@@ -24,8 +24,8 @@
 
 ## Changes / next action
 - Follow-up request: "just fix the readme". Completed the privacy/backup clarification in README.md against both backup XML allowlists. No broader submission work requested.
-- Tracked changes: README.md, HANDOFF.md assessment notes, and DECISIONS.md (D22: user deferred F-Droid submission).
+- Delivered files: README.md, HANDOFF.md assessment notes, and DECISIONS.md (D22: user deferred F-Droid submission), committed in `e619fed`.
 - Verification for README edit: reviewed `git diff -- README.md` against `backup_rules.xml` and `data_extraction_rules.xml`; `git diff --check` passed. Tests not run for this documentation-only change.
-- Delivery in progress: review and commit README.md, HANDOFF.md and DECISIONS.md, then push `master` to `origin`. Inspect `git log -1`, `git status --short`, and `git ls-remote origin refs/heads/master` if interrupted. No push started at this checkpoint.
+- Delivery verified: `git diff --cached --check` passed; `git commit -m "docs: clarify backup privacy and defer F-Droid submission"` created `e619fed`; `git push origin master` succeeded (`3f2a902..e619fed`). Initial Git write was denied; approved broader access succeeded. This receipt is saved in a follow-up documentation commit; if interrupted, inspect `git log -2`, `git status --short`, and `git ls-remote origin refs/heads/master` to verify its delivery.
 - User is not pursuing F-Droid for now. Keep the README clarification; remaining F-Droid gaps are reference findings only.
 - Resume prompt: Read AGENTS.md, HANDOFF.md and DECISIONS.md, confirm Git state and documentation delivery status.
