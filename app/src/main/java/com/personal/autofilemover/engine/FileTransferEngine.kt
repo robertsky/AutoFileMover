@@ -21,34 +21,47 @@ class FileTransferEngine(
 ) {
     private val lock = Any()
 
-    fun scanAndTransferAll(rules: List<TransferRule>): Int {
+    fun scanAndTransferAll(
+        rules: List<TransferRule>,
+        forceIncludeExisting: Boolean = false
+    ): Int {
         var movedCount = 0
         for (rule in rules) {
             if (!rule.enabled) continue
-            movedCount += scanAndTransferRule(rule)
+            movedCount += scanAndTransferRule(rule, forceIncludeExisting = forceIncludeExisting)
         }
         return movedCount
     }
 
-    fun scanAndTransferRule(rule: TransferRule): Int {
-        if (!rule.enabled) return 0
+    fun scanAndTransferRule(
+        rule: TransferRule,
+        forceIncludeExisting: Boolean = false,
+        ignoreDisabled: Boolean = false
+    ): Int {
+        if (!ignoreDisabled && !rule.enabled) return 0
         val sourceDir = File(rule.sourceDir)
         if (!sourceDir.exists() || !sourceDir.isDirectory) return 0
 
+        val includeExisting = forceIncludeExisting || rule.transferExistingFiles
         val files = sourceDir.listFiles() ?: return 0
         var moved = 0
         for (file in files) {
-            if (file.isFile && FileMatcher.matches(file.name, rule.extensions)) {
-                if (transferFile(file, rule) is TransferResult.Moved) {
-                    moved++
-                }
+            if (!file.isFile) continue
+            if (!FileMatcher.matches(file.name, rule.extensions)) continue
+            if (!includeExisting && file.lastModified() < rule.createdAtMillis) continue
+            if (transferFile(file, rule, ignoreDisabled = ignoreDisabled) is TransferResult.Moved) {
+                moved++
             }
         }
         return moved
     }
 
-    fun transferFile(sourceFile: File, rule: TransferRule): TransferResult = synchronized(lock) {
-        if (!rule.enabled) {
+    fun transferFile(
+        sourceFile: File,
+        rule: TransferRule,
+        ignoreDisabled: Boolean = false
+    ): TransferResult = synchronized(lock) {
+        if (!ignoreDisabled && !rule.enabled) {
             return TransferResult.Skipped("Rule disabled")
         }
         if (!sourceFile.exists() || !sourceFile.isFile) {

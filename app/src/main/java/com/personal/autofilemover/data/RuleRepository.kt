@@ -84,10 +84,12 @@ class RuleRepository(private val storageFile: File) {
                             sourceDir = obj.getString("sourceDir"),
                             destinationDir = obj.getString("destinationDir"),
                             extensions = extensions,
+                            transferExistingFiles = obj.optBoolean("transferExistingFiles", false),
                             autoDeleteEnabled = obj.optBoolean("autoDeleteEnabled", false),
                             retentionValue = obj.optInt("retentionValue", 7),
                             retentionUnit = RetentionUnit.fromName(obj.optString("retentionUnit", "DAYS")),
-                            enabled = obj.optBoolean("enabled", true)
+                            enabled = obj.optBoolean("enabled", true),
+                            createdAtMillis = obj.optLong("createdAtMillis", 0L)
                         )
                     )
                 }
@@ -109,10 +111,12 @@ class RuleRepository(private val storageFile: File) {
                         put("sourceDir", rule.sourceDir)
                         put("destinationDir", rule.destinationDir)
                         put("extensions", JSONArray(rule.extensions))
+                        put("transferExistingFiles", rule.transferExistingFiles)
                         put("autoDeleteEnabled", rule.autoDeleteEnabled)
                         put("retentionValue", rule.retentionValue)
                         put("retentionUnit", rule.retentionUnit.name)
                         put("enabled", rule.enabled)
+                        put("createdAtMillis", rule.createdAtMillis)
                     }
                 )
             }

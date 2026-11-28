@@ -182,7 +182,10 @@ private fun MainScreen(
                         onClick = {
                             scope.launch {
                                 val moved = withContext(Dispatchers.IO) {
-                                    app.transferEngine.scanAndTransferAll(config.rules)
+                                    app.transferEngine.scanAndTransferAll(
+                                        config.rules,
+                                        forceIncludeExisting = true
+                                    )
                                 }
                                 Toast.makeText(
                                     context,
@@ -315,9 +318,26 @@ private fun MainScreen(
                 items(config.rules, key = { it.id }) { rule ->
                     RuleCard(
                         rule = rule,
+                        canTransferExisting = hasAllFilesAccess,
                         onToggle = { enabled ->
                             val updated = app.ruleRepository.toggleRuleEnabled(rule.id, enabled)
                             if (updated.monitoringEnabled) syncService(true)
+                        },
+                        onTransferExisting = {
+                            scope.launch {
+                                val moved = withContext(Dispatchers.IO) {
+                                    app.transferEngine.scanAndTransferRule(
+                                        rule,
+                                        forceIncludeExisting = true,
+                                        ignoreDisabled = true
+                                    )
+                                }
+                                Toast.makeText(
+                                    context,
+                                    "Transferred $moved existing file(s)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         },
                         onEdit = {
                             editingRule = rule
@@ -379,6 +399,24 @@ private fun MainScreen(
                 val updated = app.ruleRepository.upsertRule(rule)
                 if (updated.monitoringEnabled) {
                     syncService(true)
+                }
+                if (rule.transferExistingFiles && hasAllFilesAccess) {
+                    scope.launch {
+                        val moved = withContext(Dispatchers.IO) {
+                            app.transferEngine.scanAndTransferRule(
+                                rule,
+                                forceIncludeExisting = true,
+                                ignoreDisabled = true
+                            )
+                        }
+                        if (moved > 0) {
+                            Toast.makeText(
+                                context,
+                                "Transferred $moved existing file(s)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 }
                 showRuleDialog = false
             }
@@ -462,7 +500,9 @@ private fun PermissionsCard(
 @Composable
 private fun RuleCard(
     rule: TransferRule,
+    canTransferExisting: Boolean,
     onToggle: (Boolean) -> Unit,
+    onTransferExisting: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -494,6 +534,15 @@ private fun RuleCard(
             Text("Types: $extDisplay", style = MaterialTheme.typography.bodySmall)
             Text("From: ${rule.sourceDir}", style = MaterialTheme.typography.bodySmall)
             Text("To: ${rule.destinationDir}", style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = if (rule.transferExistingFiles) {
+                    "Scope: Existing + new files"
+                } else {
+                    "Scope: New files only"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             val retentionText = if (rule.autoDeleteEnabled) {
                 "Auto-delete in destination: After ${rule.retentionValue} ${rule.retentionUnit.label.lowercase()}"
@@ -511,6 +560,12 @@ private fun RuleCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+                TextButton(
+                    enabled = canTransferExisting,
+                    onClick = onTransferExisting
+                ) {
+                    Text("Move Existing")
+                }
                 TextButton(onClick = onEdit) { Text("Edit") }
                 TextButton(onClick = onDelete) { Text("Delete") }
             }
@@ -552,6 +607,9 @@ private fun RuleEditorDialog(
     var destDir by remember { mutableStateOf(initialRule?.destinationDir ?: "$primaryRoot/Documents") }
     var extensionsRaw by remember {
         mutableStateOf(initialRule?.extensions?.joinToString(", ") ?: "pdf")
+    }
+    var transferExistingFiles by remember {
+        mutableStateOf(initialRule?.transferExistingFiles ?: false)
     }
     var autoDeleteEnabled by remember { mutableStateOf(initialRule?.autoDeleteEnabled ?: false) }
     var retentionValueText by remember {
@@ -653,6 +711,28 @@ private fun RuleEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Transfer existing files",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Also move matching files already in source folder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = transferExistingFiles,
+                        onCheckedChange = { transferExistingFiles = it }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Auto-delete in destination",
                         style = MaterialTheme.typography.bodyMedium
@@ -709,10 +789,12 @@ private fun RuleEditorDialog(
                         sourceDir = sourceDir.trim(),
                         destinationDir = destDir.trim(),
                         extensions = parsedExtensions,
+                        transferExistingFiles = transferExistingFiles,
                         autoDeleteEnabled = autoDeleteEnabled,
                         retentionValue = if (autoDeleteEnabled) retentionValue else (initialRule?.retentionValue ?: 7),
                         retentionUnit = retentionUnit,
-                        enabled = initialRule?.enabled ?: true
+                        enabled = initialRule?.enabled ?: true,
+                        createdAtMillis = initialRule?.createdAtMillis ?: System.currentTimeMillis()
                     )
                     val validationError = candidate.validate()
                     if (validationError != null) {

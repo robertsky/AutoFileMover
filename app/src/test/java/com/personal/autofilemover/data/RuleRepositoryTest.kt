@@ -25,10 +25,12 @@ class RuleRepositoryTest {
             sourceDir = "/storage/emulated/0/Download",
             destinationDir = "/storage/emulated/0/Documents/PDFs",
             extensions = listOf("pdf"),
+            transferExistingFiles = true,
             autoDeleteEnabled = true,
             retentionValue = 14,
             retentionUnit = RetentionUnit.DAYS,
-            enabled = true
+            enabled = true,
+            createdAtMillis = 1_700_000_000_000L
         )
 
         repo.setMonitoringEnabled(true)

@@ -50,3 +50,11 @@ This document records architectural, technical, and product decisions made while
   - Use Gradle Wrapper (`gradlew.bat`) with local JDK 18 (`C:\Program Files\Java\jdk-18.0.1.1`) and local Android SDK (`C:\Users\robertsky\AppData\Local\Android\Sdk`).
   - Verify core logic with JUnit 4 unit tests (`./gradlew testDebugUnitTest`) on real temporary directories.
   - Build a sideloadable debug APK (`./gradlew assembleDebug`) that can be installed via `adb install` or copied directly to the Pixel phones.
+
+## D8. Transferring Existing Files in Target Folder
+- **Decision**:
+  - Add a per-rule `transferExistingFiles` toggle (default `false`) and persist `createdAtMillis` on each `TransferRule`.
+  - When `transferExistingFiles` is `false`, background safety-net scans only transfer files with `lastModified >= createdAtMillis` so pre-existing files in the source folder are not moved unexpectedly.
+  - When `transferExistingFiles` is `true`, existing matching files are transferred immediately on save and during periodic/startup scans.
+  - Provide an explicit **Move Existing** action button on each rule card (and a top-bar **Scan** button) so the user can transfer existing matching files on demand at any time.
+- **Rationale**: Gives the user full control over whether a rule applies strictly to newly created files or also sweeps pre-existing files, both automatically and on demand.

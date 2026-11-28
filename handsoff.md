@@ -5,11 +5,11 @@
 - **Last Updated**: 2026-11-28
 
 ## Build & Verification Results
-- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **9 / 9 passed** (0 failures, 0 errors, 0 skipped):
+- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **10 / 10 passed** (0 failures, 0 errors, 0 skipped):
   - `FileMatcherTest` (3 tests): extension parsing, case-insensitivity/wildcard matching, hidden/temp file exclusion
-  - `FileTransferEngineTest` (2 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`)
+  - `FileTransferEngineTest` (3 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`), `transferExistingFiles` & `forceIncludeExisting` behavior
   - `RetentionCleanerTest` (2 tests): expired file deletion using ledger arrival time + unrelated file protection, disabled auto-delete behavior
-  - `RuleRepositoryTest` (1 test): JSON persistence round-trip (`upsert`, `toggle`, `delete`, `monitoringEnabled`)
+  - `RuleRepositoryTest` (1 test): JSON persistence round-trip (`upsert`, `toggle`, `delete`, `monitoringEnabled`, `transferExistingFiles`, `createdAtMillis`)
   - `SafPathResolverTest` (1 test): SAF tree URI resolution for primary, home, and external volumes
 - **Debug APK (`./gradlew.bat assembleDebug`)**: Built cleanly at `app/build/outputs/apk/debug/app-debug.apk` (~23.5 MB)
 

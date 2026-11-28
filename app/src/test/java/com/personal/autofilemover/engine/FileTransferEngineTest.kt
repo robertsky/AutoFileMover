@@ -30,7 +30,8 @@ class FileTransferEngineTest {
         val rule = TransferRule(
             sourceDir = srcDir.absolutePath,
             destinationDir = dstDir.absolutePath,
-            extensions = listOf("pdf")
+            extensions = listOf("pdf"),
+            transferExistingFiles = true
         )
 
         val pdf = File(srcDir, "invoice.pdf").apply { writeText("hello pdf") }
@@ -69,5 +70,42 @@ class FileTransferEngineTest {
         assertEquals("pic (1).jpg", moved.name)
         assertEquals("existing", File(dstDir, "pic.jpg").readText())
         assertEquals("new image", moved.readText())
+    }
+
+    @Test
+    fun scanAndTransferRule_respectsTransferExistingFilesOptionAndForceFlag() {
+        val srcDir = tempFolder.newFolder("source3")
+        val dstDir = tempFolder.newFolder("dest3")
+        val ledger = TransferLedger(File(tempFolder.root, "ledger3.json"))
+        val engine = FileTransferEngine(ledger)
+
+        val ruleCreatedAt = 1_700_000_000_000L
+        val oldPdf = File(srcDir, "old.pdf").apply {
+            writeText("old")
+            setLastModified(ruleCreatedAt - 60_000L)
+        }
+        val newPdf = File(srcDir, "new.pdf").apply {
+            writeText("new")
+            setLastModified(ruleCreatedAt + 60_000L)
+        }
+
+        val newOnlyRule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            transferExistingFiles = false,
+            createdAtMillis = ruleCreatedAt
+        )
+
+        // Automatic scan with transferExistingFiles = false moves only files created after rule creation
+        assertEquals(1, engine.scanAndTransferRule(newOnlyRule))
+        assertTrue(oldPdf.exists())
+        assertFalse(newPdf.exists())
+        assertTrue(File(dstDir, "new.pdf").exists())
+
+        // Explicit forceIncludeExisting = true moves pre-existing files as well
+        assertEquals(1, engine.scanAndTransferRule(newOnlyRule, forceIncludeExisting = true))
+        assertFalse(oldPdf.exists())
+        assertTrue(File(dstDir, "old.pdf").exists())
     }
 }

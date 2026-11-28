@@ -23,10 +23,12 @@ data class TransferRule(
     val sourceDir: String,
     val destinationDir: String,
     val extensions: List<String>,
+    val transferExistingFiles: Boolean = false,
     val autoDeleteEnabled: Boolean = false,
     val retentionValue: Int = 7,
     val retentionUnit: RetentionUnit = RetentionUnit.DAYS,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis()
 ) {
     fun retentionMillis(): Long? {
         if (!autoDeleteEnabled || retentionValue <= 0) return null
