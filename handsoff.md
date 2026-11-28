@@ -1,17 +1,17 @@
 # Handoff Document — AutoFileMover Android App
 
 ## Current Status
-- **Phase**: Security-hardened & backup-safe — Core app implemented, security audit remedies applied, scoped backup with post-restore disable & directory verification added, all 20 unit tests passing
+- **Phase**: Security-hardened & backup-safe — Core app implemented, second-pass security audit remedies applied, scoped encrypted cloud backup with post-restore disable & directory verification added, all 24 unit tests passing
 - **Last Updated**: 2026-11-28
 
 ## Build & Verification Results
-- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **20 / 20 passed** (0 failures, 0 errors, 0 skipped):
+- **Unit Tests (`./gradlew.bat testDebugUnitTest`)**: **24 / 24 passed** (0 failures, 0 errors, 0 skipped):
   - `FileMatcherTest` (3 tests): extension parsing, case-insensitivity/wildcard matching, hidden/temp file exclusion
-  - `FileTransferEngineTest` (4 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`), `transferExistingFiles` & `forceIncludeExisting` behavior, out-of-directory source file rejection
-  - `RetentionCleanerTest` (4 tests): expired tracked file deletion + unrelated file protection, disabled auto-delete behavior, untracked pre-existing file protection, corrupted-ledger fail-safe pause
-  - `RuleRepositoryTest` (3 tests): JSON persistence round-trip, partial corruption / unsafe rule filtering on load, `disableAllForRestore()` disabling monitoring & all rules
-  - `SafPathResolverTest` (3 tests): SAF tree URI resolution for primary/home/external volumes, literal `+` preservation, untrusted authority & traversal/null-byte/malformed-encoding rejection
-  - `TransferRuleSecurityTest` (3 tests): path boundary enforcement (storage root, `Android/data`, traversal, app-private paths), direct/transitive/disjoint cycle detection, missing-directory check & safe creation
+  - `FileTransferEngineTest` (5 tests): moving matching files + ledger recording, collision renaming (`name (1).ext`), `transferExistingFiles` & `forceIncludeExisting` behavior, out-of-directory source file rejection, runtime `allowedRoots` enforcement
+  - `RetentionCleanerTest` (5 tests): expired tracked file deletion + unrelated file protection, disabled auto-delete behavior, untracked pre-existing file protection, corrupted-ledger fail-safe pause & non-overwrite, TOCTOU modified/replaced file protection
+  - `RuleRepositoryTest` (5 tests): JSON persistence round-trip, partial corruption / unsafe rule filtering on load, `disableAllForRestore()` disabling monitoring & all rules, cyclic rule filtering on load & rejection on `upsertRule()`, fallback to `config.json.bak` on corrupted primary config
+  - `SafPathResolverTest` (3 tests): SAF tree URI resolution for primary/home/external volumes, literal `+` preservation, untrusted authority / traversal / null-byte / malformed-encoding / reserved volume (`emulated`, `self`) rejection
+  - `TransferRuleSecurityTest` (3 tests): path boundary enforcement (primary & removable storage roots, secondary user roots, `/storage/self`, `Android/data` & `Android/obb` on primary and removable volumes, traversal, app-private paths), direct/transitive/disjoint cycle detection, missing-directory check & safe creation
 - **Debug APK (`./gradlew.bat assembleDebug`)**: Rebuild with `assembleDebug` before sideloading to include the latest security & backup-restore changes (`app/build/outputs/apk/debug/app-debug.apk`).
 
 ## Local Environment
@@ -21,12 +21,12 @@
 - **Gradle Wrapper**: `gradlew.bat` (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21)
 
 ## Implemented Components
-- `app/src/main/AndroidManifest.xml` + `res/xml/data_extraction_rules.xml` + `res/xml/backup_rules.xml`: Permissions (`MANAGE_EXTERNAL_STORAGE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), `FileWatcherService` (`specialUse`), `BootReceiver`, and scoped `RuleBackupAgent` backing up only `config.json`.
+- `app/src/main/AndroidManifest.xml` + `res/xml/data_extraction_rules.xml` + `res/xml/backup_rules.xml`: Permissions (`MANAGE_EXTERNAL_STORAGE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), `FileWatcherService` (`specialUse`), `BootReceiver`, and scoped `RuleBackupAgent` backing up only `config.json` with `disableIfNoEncryptionCapabilities="true"` on cloud backups.
 - `backup/RuleBackupAgent.kt`: Post-restore hook (`onRestoreFinished`) that disables monitoring and all restored rules and sets a local-only `restore_pending.flag`.
-- `model/TransferRule.kt`: `TransferRule`, `MissingDirectories`, `RetentionUnit` (Minutes/Hours/Days), `AppConfig`, `ActivityLogEntry`, path boundary validation, cycle detection (`wouldCreateCycle`), and safe directory verification/creation.
-- `data/RuleRepository.kt`, `data/TransferLedger.kt`, `data/ActivityLogRepository.kt`: Atomic JSON storage in app internal storage (`filesDir`) with per-rule fault isolation, `.bak` / `.corrupt` safety backups, and a 10,000-entry ledger cap.
-- `engine/FileMatcher.kt`, `engine/FileTransferEngine.kt`, `engine/RetentionCleaner.kt`, `engine/SafPathResolver.kt`: Pure JVM-testable transfer, matching, ledger-only retention cleanup, symlink/TOCTOU-safe NIO moves, shared `ioLock`, and hardened SAF path resolution.
-- `service/FolderWatcherManager.kt`, `service/FileWatcherService.kt`: Kernel `FileObserver` (`CLOSE_WRITE | MOVED_TO`) with in-flight deduplication, `Semaphore(16)` concurrency cap, 60-second retention cleanup loop, and persistent notification.
+- `model/TransferRule.kt`: `TransferRule`, `MissingDirectories`, `RetentionUnit` (Minutes/Hours/Days), `AppConfig`, `ActivityLogEntry`, fail-closed canonical path & ancestor-symlink validation (covering primary, secondary-user, and removable volumes), cycle detection (`wouldCreateCycle`), and safe directory verification/creation.
+- `data/RuleRepository.kt`, `data/TransferLedger.kt`, `data/ActivityLogRepository.kt`: Atomic JSON storage in app internal storage (`filesDir`) with repository-level validation & cycle enforcement, size/count bounds, `.bak` fallback recovery, structured `LedgerEntry` (`arrivalTimeMillis`, `sizeBytes`, `lastModifiedMillis`) with non-overwriting `.corrupt` protection, and a 10,000-entry ledger cap.
+- `engine/FileMatcher.kt`, `engine/FileTransferEngine.kt`, `engine/RetentionCleaner.kt`, `engine/SafPathResolver.kt`: Pure JVM-testable transfer, matching, metadata-verified ledger-only retention cleanup, runtime path/ancestor-symlink validation, `BasicFileAttributes` TOCTOU-guarded NIO moves with rollback on failed source delete, shared `ioLock`, and hardened SAF path resolution.
+- `service/FolderWatcherManager.kt`, `service/FileWatcherService.kt`: Kernel `FileObserver` (`CLOSE_WRITE | MOVED_TO | DELETE_SELF | MOVE_SELF`) with in-flight deduplication, bounded `Channel(512)` + 16 fixed worker coroutines, 60-second retention cleanup loop, safe `stopService()` shutdown, and persistent notification.
 - `worker/MaintenanceWorker.kt`: 15-minute WorkManager safety-net scan & cleanup.
 - `receiver/BootReceiver.kt`: Auto-restarts monitoring after device reboot or app update.
 - `ui/MainActivity.kt`: Minimal Jetpack Compose Material 3 UI with permission prompts, post-restore review banner (`RestoreReviewCard`), missing-folder indicators & creation/update prompt (`MissingDirectoriesDialog`), monitoring switch, rule CRUD with path/cycle validation, manual Scan/Clean buttons, and recent activity log.
