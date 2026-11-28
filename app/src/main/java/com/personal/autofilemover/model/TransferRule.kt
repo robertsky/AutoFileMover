@@ -17,6 +17,13 @@ enum class RetentionUnit(val label: String, val millisPerUnit: Long) {
     }
 }
 
+data class MissingDirectories(
+    val sourceMissing: Boolean,
+    val destinationMissing: Boolean
+) {
+    val anyMissing: Boolean get() = sourceMissing || destinationMissing
+}
+
 data class TransferRule(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
@@ -63,6 +70,43 @@ data class TransferRule(
             return "Retention period must be greater than 0."
         }
         return null
+    }
+
+    fun checkMissingDirectories(): MissingDirectories {
+        val src = File(sourceDir)
+        val dst = File(destinationDir)
+        return MissingDirectories(
+            sourceMissing = !src.exists() || !src.isDirectory,
+            destinationMissing = !dst.exists() || !dst.isDirectory
+        )
+    }
+
+    /**
+     * Safely creates any missing source or destination directories after re-validating
+     * both paths against [allowedRoots] and [forbiddenPaths].
+     */
+    fun createMissingDirectories(
+        allowedRoots: List<String> = DEFAULT_ALLOWED_ROOTS,
+        forbiddenPaths: List<String> = emptyList()
+    ): Result<Unit> {
+        val validationError = validate(allowedRoots = allowedRoots, forbiddenPaths = forbiddenPaths)
+        if (validationError != null) {
+            return Result.failure(IllegalArgumentException(validationError))
+        }
+        val status = checkMissingDirectories()
+        if (status.sourceMissing) {
+            val src = File(sourceDir)
+            if (!src.mkdirs() && !src.isDirectory) {
+                return Result.failure(IllegalStateException("Could not create source folder: ${src.absolutePath}"))
+            }
+        }
+        if (status.destinationMissing) {
+            val dst = File(destinationDir)
+            if (!dst.mkdirs() && !dst.isDirectory) {
+                return Result.failure(IllegalStateException("Could not create destination folder: ${dst.absolutePath}"))
+            }
+        }
+        return Result.success(Unit)
     }
 
     companion object {

@@ -4,9 +4,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class TransferRuleSecurityTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
     @Test
     fun validate_rejectsProtectedAndOutOfBoundsPaths() {
         val validRule = TransferRule(
@@ -78,5 +83,36 @@ class TransferRuleSecurityTest {
             extensions = listOf("jpg")
         )
         assertFalse(TransferRule.wouldCreateCycle(disjoint, listOf(ruleAB)))
+    }
+
+    @Test
+    fun checkAndCreateMissingDirectories_detectsAndSafelyCreatesWithinAllowedRoot() {
+        val allowedRoot = tempFolder.newFolder("storage_root")
+        val existingSrc = File(allowedRoot, "Download").apply { mkdirs() }
+        val missingDst = File(allowedRoot, "Documents/Invoices")
+
+        val rule = TransferRule(
+            sourceDir = existingSrc.absolutePath,
+            destinationDir = missingDst.absolutePath,
+            extensions = listOf("pdf")
+        )
+
+        val before = rule.checkMissingDirectories()
+        assertFalse(before.sourceMissing)
+        assertTrue(before.destinationMissing)
+        assertTrue(before.anyMissing)
+
+        // Creating inside allowed root succeeds
+        val result = rule.createMissingDirectories(allowedRoots = listOf(allowedRoot.absolutePath))
+        assertTrue(result.isSuccess)
+        assertTrue(missingDst.exists() && missingDst.isDirectory)
+        assertFalse(rule.checkMissingDirectories().anyMissing)
+
+        // Creating outside allowed root is rejected
+        val outsideDir = File(tempFolder.root, "outside_folder")
+        val unsafeRule = rule.copy(destinationDir = outsideDir.absolutePath)
+        val blocked = unsafeRule.createMissingDirectories(allowedRoots = listOf(allowedRoot.absolutePath))
+        assertTrue(blocked.isFailure)
+        assertFalse(outsideDir.exists())
     }
 }

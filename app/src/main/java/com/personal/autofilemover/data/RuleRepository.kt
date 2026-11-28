@@ -65,6 +65,21 @@ class RuleRepository(
         loaded
     }
 
+    /**
+     * Disables monitoring and every rule in config.json after a backup restore
+     * so nothing runs until the user reviews rules and verifies directories.
+     */
+    fun disableAllForRestore(): AppConfig = synchronized(lock) {
+        val loaded = loadInternal()
+        val disabled = loaded.copy(
+            monitoringEnabled = false,
+            rules = loaded.rules.map { it.copy(enabled = false) }
+        )
+        saveInternal(disabled)
+        _config.value = disabled
+        disabled
+    }
+
     private fun loadInternal(): AppConfig {
         if (!storageFile.exists()) return AppConfig()
         return runCatching {

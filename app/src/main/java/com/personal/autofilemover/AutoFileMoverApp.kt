@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.media.MediaScannerConnection
+import com.personal.autofilemover.backup.RuleBackupAgent
 import com.personal.autofilemover.data.ActivityLogRepository
 import com.personal.autofilemover.data.RuleRepository
 import com.personal.autofilemover.data.TransferLedger
@@ -76,6 +77,16 @@ class AutoFileMoverApp : Application() {
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
+    }
+
+    fun isRestorePending(): Boolean {
+        return File(filesDir, RuleBackupAgent.RESTORE_PENDING_FLAG).exists()
+    }
+
+    fun clearRestorePending() {
+        runCatching {
+            File(filesDir, RuleBackupAgent.RESTORE_PENDING_FLAG).delete()
+        }
     }
 
     companion object {

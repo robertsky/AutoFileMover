@@ -82,4 +82,39 @@ class RuleRepositoryTest {
         assertEquals(1, loaded.rules.size)
         assertEquals("valid-1", loaded.rules.first().id)
     }
+
+    @Test
+    fun disableAllForRestore_disablesMonitoringAndAllRules() {
+        val file = File(tempFolder.root, "restored_config.json")
+        val repo = RuleRepository(file)
+        repo.setMonitoringEnabled(true)
+        repo.upsertRule(
+            TransferRule(
+                id = "r1",
+                sourceDir = "/storage/emulated/0/Download",
+                destinationDir = "/storage/emulated/0/Documents/PDFs",
+                extensions = listOf("pdf"),
+                enabled = true
+            )
+        )
+        repo.upsertRule(
+            TransferRule(
+                id = "r2",
+                sourceDir = "/storage/emulated/0/Pictures",
+                destinationDir = "/storage/emulated/0/Documents/Pics",
+                extensions = listOf("jpg"),
+                enabled = true
+            )
+        )
+
+        val disabled = repo.disableAllForRestore()
+        assertFalse(disabled.monitoringEnabled)
+        assertEquals(2, disabled.rules.size)
+        assertTrue(disabled.rules.none { it.enabled })
+
+        // Verify persisted on disk
+        val reloaded = RuleRepository(file).getConfig()
+        assertFalse(reloaded.monitoringEnabled)
+        assertTrue(reloaded.rules.none { it.enabled })
+    }
 }

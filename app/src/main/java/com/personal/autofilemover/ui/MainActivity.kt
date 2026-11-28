@@ -63,6 +63,7 @@ import com.personal.autofilemover.engine.FileMatcher
 import com.personal.autofilemover.engine.SafPathResolver
 import com.personal.autofilemover.model.ActivityLogEntry
 import com.personal.autofilemover.model.LogType
+import com.personal.autofilemover.model.MissingDirectories
 import com.personal.autofilemover.model.RetentionUnit
 import com.personal.autofilemover.model.TransferRule
 import com.personal.autofilemover.service.FileWatcherService
@@ -162,6 +163,19 @@ private fun MainScreen(
 
     var editingRule by remember { mutableStateOf<TransferRule?>(null) }
     var showRuleDialog by remember { mutableStateOf(false) }
+    var dirCheckTick by remember { mutableIntStateOf(0) }
+    var restorePending by remember(refreshTick) { mutableStateOf(app.isRestorePending()) }
+    var missingDirPrompt by remember { mutableStateOf<Pair<TransferRule, Boolean>?>(null) }
+    val forbiddenPaths = remember { listOf(app.filesDir.canonicalPath) }
+
+    val missingDirMap = remember(config.rules, hasAllFilesAccess, refreshTick, dirCheckTick) {
+        if (!hasAllFilesAccess) {
+            emptyMap()
+        } else {
+            config.rules.associate { it.id to it.checkMissingDirectories() }
+        }
+    }
+    val rulesWithMissingDirs = config.rules.filter { missingDirMap[it.id]?.anyMissing == true }
 
     fun syncService(monitoringEnabled: Boolean) {
         if (monitoringEnabled && Environment.isExternalStorageManager()) {
@@ -252,6 +266,39 @@ private fun MainScreen(
                 }
             }
 
+            if (restorePending) {
+                item {
+                    RestoreReviewCard(
+                        hasAllFilesAccess = hasAllFilesAccess,
+                        missingRuleCount = rulesWithMissingDirs.size,
+                        onReviewFirstMissing = {
+                            rulesWithMissingDirs.firstOrNull()?.let { rule ->
+                                missingDirPrompt = rule to false
+                            }
+                        },
+                        onCreateAllMissing = {
+                            var createdCount = 0
+                            var failedCount = 0
+                            for (rule in rulesWithMissingDirs) {
+                                val res = rule.createMissingDirectories(forbiddenPaths = forbiddenPaths)
+                                if (res.isSuccess) createdCount++ else failedCount++
+                            }
+                            dirCheckTick++
+                            val msg = if (failedCount == 0) {
+                                "Created missing folder(s) for $createdCount rule(s)"
+                            } else {
+                                "Created for $createdCount rule(s); $failedCount failed"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        },
+                        onDismiss = {
+                            app.clearRestorePending()
+                            restorePending = false
+                        }
+                    )
+                }
+            }
+
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -316,12 +363,21 @@ private fun MainScreen(
                 }
             } else {
                 items(config.rules, key = { it.id }) { rule ->
+                    val missingDirs = missingDirMap[rule.id] ?: MissingDirectories(false, false)
                     RuleCard(
                         rule = rule,
-                        canTransferExisting = hasAllFilesAccess,
+                        missingDirs = missingDirs,
+                        canTransferExisting = hasAllFilesAccess && !missingDirs.anyMissing,
                         onToggle = { enabled ->
-                            val updated = app.ruleRepository.toggleRuleEnabled(rule.id, enabled)
-                            if (updated.monitoringEnabled) syncService(true)
+                            if (enabled && hasAllFilesAccess && rule.checkMissingDirectories().anyMissing) {
+                                missingDirPrompt = rule to true
+                            } else {
+                                val updated = app.ruleRepository.toggleRuleEnabled(rule.id, enabled)
+                                if (updated.monitoringEnabled) syncService(true)
+                            }
+                        },
+                        onFixDirectories = {
+                            missingDirPrompt = rule to false
                         },
                         onTransferExisting = {
                             scope.launch {
@@ -421,7 +477,40 @@ private fun MainScreen(
                     }
                 }
                 showRuleDialog = false
+                dirCheckTick++
             }
+        )
+    }
+
+    missingDirPrompt?.let { (rule, enableAfterCreate) ->
+        val missingDirs = rule.checkMissingDirectories()
+        MissingDirectoriesDialog(
+            rule = rule,
+            missingDirs = missingDirs,
+            onCreateDirectories = {
+                val result = rule.createMissingDirectories(forbiddenPaths = forbiddenPaths)
+                if (result.isSuccess) {
+                    dirCheckTick++
+                    if (enableAfterCreate) {
+                        val updated = app.ruleRepository.toggleRuleEnabled(rule.id, true)
+                        if (updated.monitoringEnabled) syncService(true)
+                    }
+                    Toast.makeText(context, "Missing folder(s) created", Toast.LENGTH_SHORT).show()
+                    missingDirPrompt = null
+                } else {
+                    Toast.makeText(
+                        context,
+                        result.exceptionOrNull()?.message ?: "Failed to create folder(s)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onEditRule = {
+                missingDirPrompt = null
+                editingRule = rule
+                showRuleDialog = true
+            },
+            onDismiss = { missingDirPrompt = null }
         )
     }
 }
@@ -500,10 +589,108 @@ private fun PermissionsCard(
 }
 
 @Composable
+private fun RestoreReviewCard(
+    hasAllFilesAccess: Boolean,
+    missingRuleCount: Int,
+    onReviewFirstMissing: () -> Unit,
+    onCreateAllMissing: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Backup Restored — Rules Paused",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            val description = when {
+                !hasAllFilesAccess ->
+                    "Your rules were restored and disabled for safety. Grant All Files Access to check whether the folders exist on this device."
+                missingRuleCount > 0 ->
+                    "Your rules were restored and disabled for safety. $missingRuleCount rule(s) reference missing folders — update or create them before enabling."
+                else ->
+                    "Your rules were restored and disabled for safety. All referenced folders exist; re-enable your rules and monitoring when ready."
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (hasAllFilesAccess && missingRuleCount > 0) {
+                    TextButton(onClick = onReviewFirstMissing) { Text("Review") }
+                    TextButton(onClick = onCreateAllMissing) { Text("Create All") }
+                }
+                TextButton(onClick = onDismiss) { Text("Dismiss") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingDirectoriesDialog(
+    rule: TransferRule,
+    missingDirs: MissingDirectories,
+    onCreateDirectories: () -> Unit,
+    onEditRule: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val missingDetails = buildList {
+        if (missingDirs.sourceMissing) add("Source: ${rule.sourceDir}")
+        if (missingDirs.destinationMissing) add("Destination: ${rule.destinationDir}")
+    }.joinToString("\n")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Missing Folder(s)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "The rule \"${rule.displayTitle()}\" points to folder(s) that do not exist on this device:",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = missingDetails,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = "Would you like to create the missing folder(s) or update the rule paths?",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onCreateDirectories) {
+                Text("Create Folder(s)")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onEditRule) { Text("Update Rule") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
+}
+
+@Composable
 private fun RuleCard(
     rule: TransferRule,
+    missingDirs: MissingDirectories,
     canTransferExisting: Boolean,
     onToggle: (Boolean) -> Unit,
+    onFixDirectories: () -> Unit,
     onTransferExisting: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -557,11 +744,33 @@ private fun RuleCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (missingDirs.anyMissing) {
+                val missingLabel = when {
+                    missingDirs.sourceMissing && missingDirs.destinationMissing ->
+                        "Missing source and destination folders"
+                    missingDirs.sourceMissing ->
+                        "Missing source folder"
+                    else ->
+                        "Missing destination folder"
+                }
+                Text(
+                    text = "⚠ $missingLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+                if (missingDirs.anyMissing) {
+                    TextButton(onClick = onFixDirectories) {
+                        Text("Fix Folders")
+                    }
+                }
                 TextButton(
                     enabled = canTransferExisting,
                     onClick = onTransferExisting
