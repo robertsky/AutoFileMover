@@ -4,6 +4,8 @@ import android.app.backup.BackupAgent
 import android.app.backup.BackupDataInput
 import android.app.backup.BackupDataOutput
 import android.os.ParcelFileDescriptor
+import com.personal.autofilemover.AutoFileMoverApp
+import com.personal.autofilemover.data.KeyStoreHmacIntegrity
 import com.personal.autofilemover.data.RuleRepository
 import java.io.File
 
@@ -41,7 +43,9 @@ class RuleBackupAgent : BackupAgent() {
             }.distinct()
             val repo = RuleRepository(
                 storageFile = configFile,
-                forbiddenPaths = forbidden
+                allowedRoots = AutoFileMoverApp.resolveAllowedRoots(),
+                forbiddenPaths = forbidden,
+                integrityMac = KeyStoreHmacIntegrity()
             )
             val disabled = repo.disableAllForRestore()
             if (disabled.rules.isNotEmpty()) {

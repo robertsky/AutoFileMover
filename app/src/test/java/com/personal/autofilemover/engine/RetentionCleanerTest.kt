@@ -169,4 +169,32 @@ class RetentionCleanerTest {
         assertTrue(pdf.exists())
         assertFalse(ledger.contains(pdf.absolutePath))
     }
+
+    @Test
+    fun cleanExpiredFiles_skipsLegacyLedgerEntryMissingSizeAndModTimeMetadata() {
+        val srcDir = tempFolder.newFolder("src6")
+        val dstDir = tempFolder.newFolder("dst6")
+        val pdf = File(dstDir, "legacy.pdf").apply { writeText("important") }
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+
+        val ledgerFile = File(tempFolder.root, "legacy_ledger.json").apply {
+            val escapedPath = pdf.canonicalPath.replace("\\", "\\\\")
+            writeText("""{"$escapedPath": $baseTime}""")
+        }
+        val ledger = TransferLedger(ledgerFile)
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 5 * oneHour })
+        val rule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(pdf.exists())
+        assertFalse(ledger.contains(pdf.absolutePath))
+    }
 }

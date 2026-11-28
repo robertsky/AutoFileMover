@@ -4,8 +4,11 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.media.MediaScannerConnection
+import android.os.Environment
 import com.personal.autofilemover.backup.RuleBackupAgent
 import com.personal.autofilemover.data.ActivityLogRepository
+import com.personal.autofilemover.data.KeyStoreAeadStorageCodec
+import com.personal.autofilemover.data.KeyStoreHmacIntegrity
 import com.personal.autofilemover.data.RuleRepository
 import com.personal.autofilemover.data.TransferLedger
 import com.personal.autofilemover.engine.FileTransferEngine
@@ -24,6 +27,8 @@ class AutoFileMoverApp : Application() {
         private set
     lateinit var retentionCleaner: RetentionCleaner
         private set
+    lateinit var allowedRoots: List<String>
+        private set
     lateinit var forbiddenPaths: List<String>
         private set
 
@@ -31,6 +36,7 @@ class AutoFileMoverApp : Application() {
         super.onCreate()
         createNotificationChannel()
 
+        allowedRoots = resolveAllowedRoots()
         forbiddenPaths = buildList {
             runCatching { filesDir.canonicalPath }.getOrNull()?.let { add(it) }
             applicationInfo?.dataDir?.let { dataDir ->
@@ -38,13 +44,23 @@ class AutoFileMoverApp : Application() {
             }
         }.distinct()
 
+        val localAeadCodec = KeyStoreAeadStorageCodec()
+        val configIntegrityMac = KeyStoreHmacIntegrity()
+
         ruleRepository = RuleRepository(
             storageFile = File(filesDir, "config.json"),
-            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
-            forbiddenPaths = forbiddenPaths
+            allowedRoots = allowedRoots,
+            forbiddenPaths = forbiddenPaths,
+            integrityMac = configIntegrityMac
         )
-        transferLedger = TransferLedger(File(filesDir, "transfer_ledger.json"))
-        activityLogRepository = ActivityLogRepository(File(filesDir, "activity_log.json"))
+        transferLedger = TransferLedger(
+            storageFile = File(filesDir, "transfer_ledger.json"),
+            codec = localAeadCodec
+        )
+        activityLogRepository = ActivityLogRepository(
+            storageFile = File(filesDir, "activity_log.json"),
+            codec = localAeadCodec
+        )
 
         val sharedFileLock = Any()
 
@@ -52,7 +68,7 @@ class AutoFileMoverApp : Application() {
             ledger = transferLedger,
             logRepository = activityLogRepository,
             ioLock = sharedFileLock,
-            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
+            allowedRoots = allowedRoots,
             forbiddenPaths = forbiddenPaths,
             onFileMoved = { source, destination ->
                 MediaScannerConnection.scanFile(
@@ -68,7 +84,7 @@ class AutoFileMoverApp : Application() {
             ledger = transferLedger,
             logRepository = activityLogRepository,
             ioLock = sharedFileLock,
-            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
+            allowedRoots = allowedRoots,
             forbiddenPaths = forbiddenPaths,
             onFileDeleted = { deletedFile ->
                 MediaScannerConnection.scanFile(
@@ -106,5 +122,15 @@ class AutoFileMoverApp : Application() {
 
     companion object {
         const val CHANNEL_ID = "file_watcher_channel"
+
+        fun resolveAllowedRoots(): List<String> {
+            val primary = runCatching { Environment.getExternalStorageDirectory().canonicalPath }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+            return buildList {
+                if (primary != null) add(primary) else addAll(TransferRule.DEFAULT_ALLOWED_ROOTS)
+                add("/storage")
+            }.distinct()
+        }
     }
 }

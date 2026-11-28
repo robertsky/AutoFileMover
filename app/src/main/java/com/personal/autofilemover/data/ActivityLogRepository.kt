@@ -11,7 +11,8 @@ import java.io.File
 
 class ActivityLogRepository(
     private val storageFile: File,
-    private val maxEntries: Int = 100
+    private val maxEntries: Int = 100,
+    private val codec: StorageCodec = PlaintextStorageCodec
 ) {
     private val lock = Any()
     private val _entries = MutableStateFlow(loadInternal())
@@ -31,9 +32,10 @@ class ActivityLogRepository(
     }
 
     private fun loadInternal(): List<ActivityLogEntry> {
-        if (!storageFile.exists()) return emptyList()
+        if (!storageFile.exists() || storageFile.length() > MAX_LOG_BYTES) return emptyList()
         return runCatching {
-            val arr = JSONArray(storageFile.readText(Charsets.UTF_8))
+            val rawText = codec.decode(storageFile.readBytes())
+            val arr = JSONArray(rawText)
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
@@ -63,11 +65,16 @@ class ActivityLogRepository(
                 }
             )
         }
+        val encoded = codec.encode(arr.toString())
         val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-        tmpFile.writeText(arr.toString(), Charsets.UTF_8)
+        tmpFile.writeBytes(encoded)
         if (!tmpFile.renameTo(storageFile)) {
-            storageFile.writeText(arr.toString(), Charsets.UTF_8)
+            storageFile.writeBytes(encoded)
             tmpFile.delete()
         }
+    }
+
+    companion object {
+        private const val MAX_LOG_BYTES = 2L * 1024 * 1024
     }
 }

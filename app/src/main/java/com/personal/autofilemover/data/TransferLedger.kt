@@ -16,7 +16,8 @@ data class LedgerEntry(
  */
 class TransferLedger(
     private val storageFile: File,
-    private val maxEntries: Int = DEFAULT_MAX_ENTRIES
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val codec: StorageCodec = PlaintextStorageCodec
 ) {
     private val lock = Any()
     @Volatile
@@ -99,8 +100,13 @@ class TransferLedger(
     private fun loadInternal(): MutableMap<String, LedgerEntry> {
         val map = mutableMapOf<String, LedgerEntry>()
         if (!storageFile.exists()) return map
+        if (storageFile.length() > MAX_LEDGER_BYTES) {
+            isCorrupted = true
+            return map
+        }
         val result = runCatching {
-            val root = JSONObject(storageFile.readText(Charsets.UTF_8))
+            val rawText = codec.decode(storageFile.readBytes())
+            val root = JSONObject(rawText)
             val keys = root.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
@@ -155,15 +161,17 @@ class TransferLedger(
             }
             root.put(path, obj)
         }
+        val encoded = codec.encode(root.toString())
         val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-        tmpFile.writeText(root.toString(), Charsets.UTF_8)
+        tmpFile.writeBytes(encoded)
         if (!tmpFile.renameTo(storageFile)) {
-            storageFile.writeText(root.toString(), Charsets.UTF_8)
+            storageFile.writeBytes(encoded)
             tmpFile.delete()
         }
     }
 
     companion object {
         const val DEFAULT_MAX_ENTRIES = 10_000
+        private const val MAX_LEDGER_BYTES = 10L * 1024 * 1024
     }
 }

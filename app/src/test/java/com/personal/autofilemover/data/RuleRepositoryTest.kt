@@ -189,4 +189,40 @@ class RuleRepositoryTest {
         assertEquals(1, recovered.getConfig().rules.size)
         assertEquals("r1", recovered.getConfig().rules.first().id)
     }
+
+    @Test
+    fun integrityMac_detectsLocalTamperingAndFallsBackToVerifiedBackup() {
+        val testMac = object : IntegrityMac {
+            override fun computeTag(data: ByteArray): ByteArray {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                md.update("test-secret".toByteArray())
+                return md.digest(data)
+            }
+        }
+        val file = File(tempFolder.root, "mac_config.json")
+        val repo = RuleRepository(file, integrityMac = testMac)
+        val r1 = TransferRule(
+            id = "r1",
+            sourceDir = "/storage/emulated/0/Download",
+            destinationDir = "/storage/emulated/0/Documents/PDFs",
+            extensions = listOf("pdf")
+        )
+        val r2 = TransferRule(
+            id = "r2",
+            sourceDir = "/storage/emulated/0/Pictures",
+            destinationDir = "/storage/emulated/0/Documents/Pics",
+            extensions = listOf("jpg")
+        )
+        repo.upsertRule(r1)
+        repo.upsertRule(r2) // Writes mac_config.json + .mac and .bak + .bak.mac
+
+        // Tamper with primary config.json without updating .mac
+        file.writeText(file.readText().replace("Documents/PDFs", "Documents/Tampered"))
+
+        val reloaded = RuleRepository(file, integrityMac = testMac)
+        // Must reject tampered primary and fall back to verified backup containing r1 only
+        assertEquals(1, reloaded.getConfig().rules.size)
+        assertEquals("r1", reloaded.getConfig().rules.first().id)
+        assertEquals("/storage/emulated/0/Documents/PDFs", reloaded.getConfig().rules.first().destinationDir)
+    }
 }

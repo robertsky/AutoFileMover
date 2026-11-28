@@ -31,9 +31,18 @@ class TransferRuleSecurityTest {
             validRule.copy(sourceDir = "/data/user/0/com.personal.autofilemover/files").validate()
         )
 
-        // Protected Android/data folder
+        // Protected Android/data, Android/obb, Android/media, Android root, and .android_secure
         assertNotNull(
             validRule.copy(destinationDir = "/storage/emulated/0/Android/data/com.example").validate()
+        )
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/emulated/0/Android/media/com.whatsapp").validate()
+        )
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/emulated/0/Android").validate()
+        )
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/emulated/0/.android_secure/data").validate()
         )
 
         // Path traversal segment
@@ -41,15 +50,18 @@ class TransferRuleSecurityTest {
             validRule.copy(destinationDir = "/storage/emulated/0/Download/../../etc").validate()
         )
 
-        // Removable volume Android/data and Android/obb bypasses
+        // Removable volume Android/data, Android/obb, and Android/media bypasses
         assertNotNull(
             validRule.copy(destinationDir = "/storage/1234-5678/Android/data/com.example").validate()
         )
         assertNotNull(
             validRule.copy(destinationDir = "/storage/1234-5678/Android/obb/com.example").validate()
         )
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/1234-5678/Android/media/com.example").validate()
+        )
 
-        // Removable volume root, secondary user root, and /storage/self alias
+        // Removable volume root, secondary user root/subfolder, and /storage/self alias
         assertNotNull(
             validRule.copy(sourceDir = "/storage/1234-5678").validate()
         )
@@ -57,7 +69,21 @@ class TransferRuleSecurityTest {
             validRule.copy(sourceDir = "/storage/emulated/10").validate()
         )
         assertNotNull(
+            validRule.copy(sourceDir = "/storage/emulated/10/Download").validate()
+        )
+        assertNotNull(
             validRule.copy(sourceDir = "/storage/self/primary/Download").validate()
+        )
+
+        // Input length and extension count bounds
+        assertNotNull(
+            validRule.copy(name = "a".repeat(TransferRule.MAX_NAME_LENGTH + 1)).validate()
+        )
+        assertNotNull(
+            validRule.copy(extensions = (1..TransferRule.MAX_EXTENSIONS + 1).map { "e$it" }).validate()
+        )
+        assertNotNull(
+            validRule.copy(extensions = listOf("x".repeat(TransferRule.MAX_EXTENSION_LENGTH + 1))).validate()
         )
 
         // Valid removable volume subfolder should still be accepted

@@ -13,7 +13,8 @@ import java.io.File
 class RuleRepository(
     private val storageFile: File,
     private val allowedRoots: List<String> = TransferRule.DEFAULT_ALLOWED_ROOTS,
-    private val forbiddenPaths: List<String> = emptyList()
+    private val forbiddenPaths: List<String> = emptyList(),
+    private val integrityMac: IntegrityMac? = null
 ) {
     private val lock = Any()
     @Volatile
@@ -112,10 +113,23 @@ class RuleRepository(
         return AppConfig()
     }
 
+    private fun macFileFor(file: File): File = File(file.parentFile, "${file.name}.mac")
+
     private fun parseConfigFile(file: File): AppConfig? {
         if (!file.exists() || file.length() > MAX_CONFIG_BYTES) return null
         return runCatching {
-            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val bytes = file.readBytes()
+            val mac = integrityMac
+            if (mac != null) {
+                val sidecar = macFileFor(file)
+                if (sidecar.exists()) {
+                    val expectedTag = sidecar.readBytes()
+                    if (!mac.verifyTag(bytes, expectedTag)) {
+                        return null
+                    }
+                }
+            }
+            val root = JSONObject(bytes.toString(Charsets.UTF_8))
             val monitoringEnabled = root.optBoolean("monitoringEnabled", false)
             val rulesJson = root.optJSONArray("rules") ?: JSONArray()
             val rules = mutableListOf<TransferRule>()
@@ -181,17 +195,34 @@ class RuleRepository(
             put("rules", rulesArray)
         }
         val serialized = root.toString(2)
+        val serializedBytes = serialized.toByteArray(Charsets.UTF_8)
         if (storageFile.exists() && !primaryFileCorrupted) {
             runCatching {
                 val backupFile = File(storageFile.parentFile, "${storageFile.name}.bak")
                 storageFile.copyTo(backupFile, overwrite = true)
+                val primaryMac = macFileFor(storageFile)
+                if (primaryMac.exists()) {
+                    primaryMac.copyTo(macFileFor(backupFile), overwrite = true)
+                }
             }
         }
         val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-        tmpFile.writeText(serialized, Charsets.UTF_8)
+        tmpFile.writeBytes(serializedBytes)
         if (!tmpFile.renameTo(storageFile)) {
-            storageFile.writeText(serialized, Charsets.UTF_8)
+            storageFile.writeBytes(serializedBytes)
             tmpFile.delete()
+        }
+        integrityMac?.let { mac ->
+            runCatching {
+                val tag = mac.computeTag(serializedBytes)
+                val macFile = macFileFor(storageFile)
+                val tmpMac = File(storageFile.parentFile, "${macFile.name}.tmp")
+                tmpMac.writeBytes(tag)
+                if (!tmpMac.renameTo(macFile)) {
+                    macFile.writeBytes(tag)
+                    tmpMac.delete()
+                }
+            }
         }
         primaryFileCorrupted = false
     }

@@ -213,6 +213,13 @@ class FileTransferEngine(
         if (Files.isSymbolicLink(source.toPath())) {
             throw IOException("Refusing to move symbolic link: ${source.name}")
         }
+        val sourceParent = source.parentFile
+        val destParent = destination.parentFile
+        if ((sourceParent != null && hasUnsafeSymlink(sourceParent)) ||
+            (destParent != null && hasUnsafeSymlink(destParent))
+        ) {
+            throw IOException("Refusing to move through symbolic link directory")
+        }
 
         // First try NIO move without REPLACE_EXISTING to prevent silent TOCTOU overwrites
         try {
@@ -266,9 +273,19 @@ class FileTransferEngine(
                 throw IOException("Source file changed during transfer: ${source.name}")
             }
 
+            if ((sourceParent != null && hasUnsafeSymlink(sourceParent)) ||
+                (destParent != null && hasUnsafeSymlink(destParent))
+            ) {
+                throw IOException("Directory became a symbolic link during transfer: ${source.name}")
+            }
+
             Files.move(tempDest.toPath(), destination.toPath())
             destinationFinalized = true
 
+            if (sourceParent != null && hasUnsafeSymlink(sourceParent)) {
+                runCatching { Files.deleteIfExists(destination.toPath()) }
+                throw IOException("Source directory became a symbolic link before delete: ${source.name}")
+            }
             if (!source.delete()) {
                 // Roll back copied destination so repeated scans do not create endless duplicates
                 runCatching { Files.deleteIfExists(destination.toPath()) }

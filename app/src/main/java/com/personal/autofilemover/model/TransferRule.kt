@@ -56,9 +56,18 @@ data class TransferRule(
     ): String? {
         val src = sourceDir.trim()
         val dst = destinationDir.trim()
+        if (name.trim().length > MAX_NAME_LENGTH) {
+            return "Rule name must be at most $MAX_NAME_LENGTH characters."
+        }
         if (src.isBlank()) return "Source folder is required."
         if (dst.isBlank()) return "Destination folder is required."
         if (extensions.isEmpty()) return "Specify at least one file type (e.g. pdf, jpg, or *)."
+        if (extensions.size > MAX_EXTENSIONS) {
+            return "Specify at most $MAX_EXTENSIONS file types per rule."
+        }
+        if (extensions.any { it.length > MAX_EXTENSION_LENGTH }) {
+            return "Each file type must be at most $MAX_EXTENSION_LENGTH characters."
+        }
 
         validateFolderPath(src, "Source folder", allowedRoots, forbiddenPaths)?.let { return it }
         validateFolderPath(dst, "Destination folder", allowedRoots, forbiddenPaths)?.let { return it }
@@ -112,11 +121,18 @@ data class TransferRule(
     }
 
     companion object {
+        const val MAX_NAME_LENGTH = 128
+        const val MAX_EXTENSIONS = 100
+        const val MAX_EXTENSION_LENGTH = 32
+
         val DEFAULT_ALLOWED_ROOTS = listOf("/storage/emulated/0", "/storage")
 
         private val PROTECTED_SUBPATHS = listOf(
+            "Android",
             "Android/data",
-            "Android/obb"
+            "Android/obb",
+            "Android/media",
+            ".android_secure"
         )
 
         fun canonicalizePathOrNull(path: String): String? {
@@ -218,6 +234,22 @@ data class TransferRule(
                         relSegments[0].equals("emulated", ignoreCase = true) -> {
                             if (relSegments.size <= 2) {
                                 return "$label cannot be the storage root itself. Choose a specific subfolder."
+                            }
+                            val allowedEmulatedUsers = allowedRoots.mapNotNull { root ->
+                                val parts = normalizeRaw(root).trimStart('/').split('/')
+                                if (parts.size == 3 &&
+                                    parts[0].equals("storage", ignoreCase = true) &&
+                                    parts[1].equals("emulated", ignoreCase = true)
+                                ) {
+                                    parts[2]
+                                } else {
+                                    null
+                                }
+                            }
+                            if (allowedEmulatedUsers.isNotEmpty() &&
+                                allowedEmulatedUsers.none { it.equals(relSegments[1], ignoreCase = true) }
+                            ) {
+                                return "$label cannot target another user's emulated storage."
                             }
                             relSegments.drop(2).joinToString("/")
                         }

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app = application as AutoFileMoverApp
 
         setContent {
@@ -166,6 +168,7 @@ private fun MainScreen(
     var dirCheckTick by remember { mutableIntStateOf(0) }
     var restorePending by remember(refreshTick) { mutableStateOf(app.isRestorePending()) }
     var missingDirPrompt by remember { mutableStateOf<Pair<TransferRule, Boolean>?>(null) }
+    val allowedRoots = app.allowedRoots
     val forbiddenPaths = app.forbiddenPaths
 
     val missingDirMap = remember(config.rules, hasAllFilesAccess, refreshTick, dirCheckTick) {
@@ -280,7 +283,10 @@ private fun MainScreen(
                             var createdCount = 0
                             var failedCount = 0
                             for (rule in rulesWithMissingDirs) {
-                                val res = rule.createMissingDirectories(forbiddenPaths = forbiddenPaths)
+                                val res = rule.createMissingDirectories(
+                                    allowedRoots = allowedRoots,
+                                    forbiddenPaths = forbiddenPaths
+                                )
                                 if (res.isSuccess) createdCount++ else failedCount++
                             }
                             dirCheckTick++
@@ -451,10 +457,14 @@ private fun MainScreen(
         RuleEditorDialog(
             initialRule = editingRule,
             existingRules = config.rules,
+            allowedRoots = allowedRoots,
             forbiddenPaths = forbiddenPaths,
             onDismiss = { showRuleDialog = false },
             onSave = { rule ->
-                val updated = app.ruleRepository.upsertRule(rule)
+                val result = runCatching { app.ruleRepository.upsertRule(rule) }
+                val updated = result.getOrElse { err ->
+                    return@RuleEditorDialog err.message ?: "Failed to save rule."
+                }
                 if (updated.monitoringEnabled) {
                     syncService(true)
                 }
@@ -478,6 +488,7 @@ private fun MainScreen(
                 }
                 showRuleDialog = false
                 dirCheckTick++
+                null
             }
         )
     }
@@ -488,7 +499,10 @@ private fun MainScreen(
             rule = rule,
             missingDirs = missingDirs,
             onCreateDirectories = {
-                val result = rule.createMissingDirectories(forbiddenPaths = forbiddenPaths)
+                val result = rule.createMissingDirectories(
+                    allowedRoots = allowedRoots,
+                    forbiddenPaths = forbiddenPaths
+                )
                 if (result.isSuccess) {
                     dirCheckTick++
                     if (enableAfterCreate) {
@@ -809,9 +823,10 @@ private fun ActivityLogRow(entry: ActivityLogEntry) {
 private fun RuleEditorDialog(
     initialRule: TransferRule?,
     existingRules: List<TransferRule>,
+    allowedRoots: List<String>,
     forbiddenPaths: List<String>,
     onDismiss: () -> Unit,
-    onSave: (TransferRule) -> Unit
+    onSave: (TransferRule) -> String?
 ) {
     val primaryRoot = remember { Environment.getExternalStorageDirectory().absolutePath }
 
@@ -871,7 +886,7 @@ private fun RuleEditorDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.take(TransferRule.MAX_NAME_LENGTH) },
                     label = { Text("Rule Name (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1009,13 +1024,19 @@ private fun RuleEditorDialog(
                         enabled = initialRule?.enabled ?: true,
                         createdAtMillis = initialRule?.createdAtMillis ?: System.currentTimeMillis()
                     )
-                    val validationError = candidate.validate(forbiddenPaths = forbiddenPaths)
+                    val validationError = candidate.validate(
+                        allowedRoots = allowedRoots,
+                        forbiddenPaths = forbiddenPaths
+                    )
                     if (validationError != null) {
                         errorMessage = validationError
                     } else if (TransferRule.wouldCreateCycle(candidate, existingRules)) {
                         errorMessage = "This rule would create a transfer loop with existing rules."
                     } else {
-                        onSave(candidate)
+                        val saveError = onSave(candidate)
+                        if (saveError != null) {
+                            errorMessage = saveError
+                        }
                     }
                 }
             ) {
