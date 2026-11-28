@@ -168,6 +168,11 @@ This document records durable architectural, technical, product, and workflow de
   - **Pinned CI Release Verification & Wrapper Checksum (`.github/workflows/release.yml`, `gradle-wrapper.properties`, `app/proguard-rules.pro`)**: Assert the expected permanent signing certificate SHA-256 (`15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c`), APK Signature Scheme v2/v3, package name `com.robertsky.autofilemover`, and absence of `application-debuggable` before publishing GitHub Releases; pin Gradle 8.11.1 `distributionSha256Sum`; strip `android.util.Log.v/d/i` in release ProGuard rules.
 - **Rationale**: Prevents cross-rule premature deletion when multiple rules share a destination directory, prevents deletion of same-size/preserved-`mtime` substituted files, eliminates exponential cycle-check DoS, and hardens CI release verification and build integrity.
 
+### D21. Allow Screenshots in `MainActivity` (Supersedes `FLAG_SECURE` in D13)
+- **Status**: **Approved & Committed** (requested by user on 2026-11-29; shipped in `v1.0.1`).
+- **Decision**: Remove `WindowManager.LayoutParams.FLAG_SECURE` from `MainActivity.onCreate()`.
+- **Rationale**: User prefers to allow screenshots of rule configurations and activity logs (e.g., for recording rules or sharing bug reports) over blocking screen capture/Recents thumbnails.
+
 ---
 
 ## Proposals & Open Conflicts
