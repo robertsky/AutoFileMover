@@ -1,44 +1,49 @@
 # Handoff Snapshot - AutoFileMover
 
-- **Status**: `ready-for-handoff` (P1 implementation verified; production signing setup pending).
-- **Coordination**: No agent editing after this checkpoint. No pending processes launched by this session.
-- **Updated**: 2026-11-28.
-- **Quota / Credits**: Unknown; earlier checkpoint recorded user-reported 17% allowance, not independently visible now.
+- **Status**: `ready-for-handoff`. Permanent signing and GitHub environment/secrets setup completed. Production workflow has not run.
+- **Updated**: 2026-11-29.
+- **Coordination**: No agent editing after this checkpoint; no pending processes.
+- **Quota / Credits**: Unknown. Earlier record mentioned user-reported 17% allowance; not independently visible now.
 
-## Goal, Approval & Acceptance
-User explicitly approved implementing P1 release signing and a tag-triggered GitHub Actions workflow. Acceptance for implementation: unsigned contributor builds remain possible; complete signing settings produce a verified signed release; missing mandatory/partial settings fail; workflow is tag-only, requires secrets, verifies APK, publishes APK/checksum, and cleans temporary key material. These local checks passed. Remote GitHub execution and permanent-key provisioning are separate pending setup; no tag or release was published.
+## Goal, Approval & Constraints
+User requested help setting up permanent release signing and GitHub Actions secrets after completing the README release build. User supplied `git@github.com:robertsky/AutoFileMover.git` as the destination. User explicitly prohibited pushing or publishing. Setup acceptance: verify existing key/APK match; configure `release` environment with only `v*` tag deployments; upload all four signing secrets privately; verify remote names and policies without running CI. These criteria passed. No push, tag creation, workflow dispatch, release, or additional commit performed.
 
 ## Git & Changed Files
-- Verified project `D:/git/helper-andriod`, branch `master`, baseline before this delivery commit `7151f07b3b950b30663fdd318309305fe33cd0da`.
-- API 36 is already committed at `90fdb35`, applicationId at `ae22c9b`, D16 security at `fb5c21c`; README/LICENSE at `bae1bac`, device verification record at `99937b5`.
-- User confirmed repository plugins moved to global storage and approved removals: committed 529 deletions at `7151f07`. Global contents were not independently inspected. Do not restore repository copies.
-- Release-signing delivery includes: `.gitignore`, `app/build.gradle.kts`, `README.md`, `DECISIONS.md`, `HANDOFF.md`. New file: `.github/workflows/release.yml`.
-- User explicitly approved committing the implementation and updated docs. This snapshot accompanies that delivery commit. Prior record-only edits are preserved. Do not push. No permanent key, remote secrets, tag, or release created. Inspect the delivery result with git log -1 --oneline and git status --short.
+- Project `D:/git/helper-andriod`, branch `master`, parent before this setup-record commit `c47ebd2d1c154b9cafa6706e515b8c9a825d3c1d`.
+- `c47ebd2` committed release signing, tag workflow, ignore rules, README and records. API 36 is at `90fdb35`, applicationId at `ae22c9b`, D16 security at `fb5c21c`.
+- `7151f07` removed repository plugins after user moved them to global storage. Do not restore repository copies.
+- User requested a local commit only on 2026-11-29. This setup-record commit includes `HANDOFF.md` and `DECISIONS.md` only. No application code changed. Inspect its result with `git log -1 --oneline` and `git status --short`.
+- No Git remote configured in this checkout. Use the user-confirmed repository above for GitHub operations; do not push without authorization.
 
-## Implementation & Decisions
-- D18 (formerly P1) records approval and rationale; P2 recursive watching stays unapproved.
-- Signing reads RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD first, then release.storeFile / release.storePassword / release.keyAlias / release.keyPassword from gitignored local.properties. Relative paths resolve from repo root.
-- All settings absent: unsigned release; partial settings: fail; REQUIRE_RELEASE_SIGNING=true requires complete settings. Debug retains debug signing. Release shrinking remains enabled.
-- Workflow: only pushed v* tags; release environment; pinned checkout and Java actions; Java 17 / SDK 36; tests before decoding key; mandatory signed build; signature and exact tag/versionName check; APK and SHA256SUMS.txt publication; always-cleanup. Uses bash gradlew because wrapper lacks executable bit.
-- README documents permanent-key creation outside repo, secure backup, local settings, environment secrets and version/tag release procedure. Ignore rules cover .kotlin sessions and PKCS12 key extensions.
+## Completed Setup (D19)
+- Permanent PKCS12 key already existed outside repository; local settings remain in gitignored `local.properties`, with environment overrides as documented in README.
+- Key is 4096-bit RSA, certificate valid through 2054-04-15. Public SHA-256: `15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c`.
+- Existing GitHub CLI at `C:/Program Files/GitHub CLI/gh.exe` uses keyring authentication. It is not on this tool shell's PATH. Approved network execution verified account ADMIN access to the public `robertsky/AutoFileMover` repository.
+- Created `release` environment with custom policies enabled, protected-branch mode disabled, and exactly one deployment rule: `v*`, type `tag`.
+- Created four environment secrets: `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`.
+- Secrets passed from existing local configuration to GitHub CLI via standard input; no values printed, passed in arguments, or saved to new files. No production credentials in records.
+- Ignore-only helpers: `app/build/InspectReleaseSigning.java`, `app/build/UploadReleaseSecrets.java`. Environment/policy request JSON in `app/build` contains no secrets.
 
-## Verification (Current Implementation)
-### Passed
-- Pre-commit review: six delivery files scanned for high-confidence credential/private-key patterns, zero matches. Password examples are placeholders; GitHub workflow values reference secrets. No dedicated secret scanner was installed. Disposable test key remains absent.
-- git diff --check: passed for final tracked changes; Git status contains only the five modified files and new workflow listed above.
-- JDK 18: `.\gradlew.bat testDebugUnitTest assembleRelease --no-daemon`: BUILD SUCCESSFUL, including release lint/R8. Unit task reused up-to-date results; JUnit XML inspection: 32 tests, seven suites, zero failures/errors.
-- `python app/build/verify_release_signing.py`: expected rejection for absent mandatory settings and partial settings; signed assembleRelease with disposable PKCS12 key; apksigner verify --verbose --print-certs passed; APK certificate SHA-256 matched exported test certificate; test key deleted in finally; unsigned release restored successfully. Logs: `app/build/signing-verification/*.log`. Test APK is explicitly named `test-signed.apk` there; not a production release.
-- `python app/build/check_release_workflow.py`: YAML parsing, tag-only trigger, environment/permissions, full action commit pins, Bash syntax, absent and malformed secret failure, dummy base64 decoding, and cleanup all passed.
-- Verification scripts/logs are local ignored build artifacts. No production key or credentials used in them.
-- Prior API36/D16 device checkpoint records Pixel 11 Pro service, transfer, encryption/MAC, secure UI, tracked-only retention and user-confirmed reboot persistence. Not rerun this turn.
+## Verification
+### Passed for permanent setup
+- Setup-record commit review: `git diff --check` passed; scope contains only the two documentation files. No build rerun for documentation-only changes.
+- SDK 36 `apksigner.bat verify --print-certs app/build/outputs/apk/release/app-release.apk`: valid signature and public fingerprint above.
+- JDK 18 source launcher `InspectReleaseSigning.java`: Java Properties parsing consistent with Gradle; key outside repository, private-key password valid, certificate current, and exact APK certificate match. No private data printed.
+- `UploadReleaseSecrets.java`: four successful `gh secret set --repo robertsky/AutoFileMover --env release` operations, secret values supplied only on stdin.
+- GitHub API GET of environment and deployment-branch-policies: confirmed custom tag-only `v*` policy. `gh secret list --repo robertsky/AutoFileMover --env release --json name,updatedAt`: confirmed exactly the four expected names.
+- Read-only API checks: zero releases and zero workflow runs after setup. No push/dispatch commands were executed.
 
-### Failed Then Resolved / Not Run
-- Initial offline release build lacked lint-gradle:31.9.1; retry with dependency access passed. Restricted Gradle/Bash process access was resolved through tool approval.
-- Missing-secret fixture exposed Bash nounset preceding the intended message; fixed indirect expansion with a default and reran successfully.
-- GitHub-hosted execution, production-key signing, publishing, and optional Pixel 4a/7a checks not run. No production secrets configured or inspected.
+### Previous implementation checkpoint
+- JDK18 `testDebugUnitTest assembleRelease --no-daemon`: successful, including lint/R8; cached unit results show 32 tests, seven suites, no failures/errors.
+- Disposable-key signing/certificate and workflow failure/cleanup checks passed. Logs and scripts remain ignored under `app/build`; disposable test key removed.
+- Prior Pixel 11 Pro smoke/reboot evidence is in earlier committed handoff history. Not rerun during signing setup.
+
+### Not run / resolved access failure
+- Initial restricted GitHub request failed on the local network proxy; approved network access confirmed existing keyring login valid. No re-authentication needed.
+- GitHub-hosted signing/release workflow not run. Secrets cannot be read back; actual CI consumption remains untested. Key/password backup not independently verified.
 
 ## Next Concrete Action
-The user approved committing the verified implementation and docs and explicitly prohibited pushing. Before the first actual release, user must create/back up a permanent key and configure the GitHub release environment (v* tag restriction) plus RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Follow README; do not push a release tag without authorization.
+User should securely back up the permanent keystore and passwords outside the repository. Await explicit authorization before any push, tag, workflow dispatch or publication. D18/D19 describe the completed setup; P2 recursive watching remains unapproved.
 
 ## Resume Prompt
-> Read AGENTS.md, HANDOFF.md and DECISIONS.md, confirm Git, then continue production signing setup if requested. Release-signing implementation and docs are the approved delivery commit; do not push. Permanent signing identity and GitHub environment secrets still need setup; nothing has been published.
+> Read AGENTS.md, HANDOFF.md and DECISIONS.md, confirm Git, and continue from the verified permanent signing and GitHub release environment setup. Do not push or publish without explicit authorization.

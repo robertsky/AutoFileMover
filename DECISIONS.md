@@ -151,7 +151,14 @@ This document records durable architectural, technical, product, and workflow de
 - **Decision**: Read release signing settings from environment variables first, with gitignored local.properties fallback. Allow unsigned contributor builds when all settings are absent; reject partial settings and require signing when REQUIRE_RELEASE_SIGNING=true (release CI).
 - **Workflow**: Only pushed v* tags; release environment; pinned checkout/Java actions; tests before key decoding; signed and shrunk release; signature and tag/version verification; APK/checksum publication; temporary key removal with always(). No PR trigger or persisted checkout credential.
 - **Rationale**: Keep a stable permanent identity for in-place sideload updates without storing key material in source control or publishing unsigned artifacts.
-- **Authorization boundary**: Approval covers implementation, local disposable-key verification, and committing the verified changes with updated docs. User explicitly prohibited pushing. Permanent key creation, remote secret/environment configuration, tag push, and publication remain pending. Setup is documented in README.md.
+- **Authorization boundary**: Implementation and documentation were committed at `c47ebd2`. User subsequently approved permanent signing and GitHub environment/secret setup for `robertsky/AutoFileMover`, completed as recorded in D19. Pushing tags or code and publishing remain prohibited until requested.
+
+### D19. Permanent Signing Identity and GitHub Release Environment
+- **Status**: Configured and verified on 2026-11-28; user approved this setup-record commit on 2026-11-29. Pushing remains prohibited.
+- **Decision**: Reuse the permanent 4096-bit RSA PKCS12 key created by the user outside this repository. Its public certificate SHA-256 is `15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c`, valid through 2054-04-15. The configured key matches the locally built release APK and its private-key password was verified without displaying it.
+- **Destination**: User specified `git@github.com:robertsky/AutoFileMover.git`. Created the GitHub `release` environment with custom deployment policies allowing only tags matching `v*`, and configured `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` as environment secrets.
+- **Handling**: Existing local settings were read in memory and sent to GitHub CLI on standard input. No secret values were printed, added to command arguments, or written into new files. GitHub readback confirmed names and policy only; secret values cannot be read back.
+- **Verification boundary**: APK signature, certificate match, key access, and remote configuration verified. GitHub workflow execution and production CI signing remain untested because no push, dispatch, or publication is authorized. User must keep a secure independent backup of the permanent key and passwords; backup not independently verified.
 
 ---
 
