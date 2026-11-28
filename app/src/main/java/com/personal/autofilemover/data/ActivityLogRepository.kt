@@ -33,8 +33,11 @@ class ActivityLogRepository(
 
     private fun loadInternal(): List<ActivityLogEntry> {
         if (!storageFile.exists() || storageFile.length() > MAX_LOG_BYTES) return emptyList()
-        return runCatching {
-            val rawText = codec.decode(storageFile.readBytes())
+        var migratedFromLegacy = false
+        val loaded = runCatching {
+            val rawBytes = storageFile.readBytes()
+            val rawText = codec.decode(rawBytes)
+            migratedFromLegacy = codec.needsReencode(rawBytes)
             val arr = JSONArray(rawText)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -50,7 +53,11 @@ class ActivityLogRepository(
                     )
                 }
             }
-        }.getOrElse { emptyList() }
+        }.getOrElse { return emptyList() }
+        if (migratedFromLegacy) {
+            runCatching { saveInternal(loaded) }
+        }
+        return loaded
     }
 
     private fun saveInternal(list: List<ActivityLogEntry>) {

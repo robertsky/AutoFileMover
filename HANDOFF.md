@@ -14,10 +14,19 @@
   - `gradle/wrapper/gradle-wrapper.properties` (Gradle `8.9` -> `8.11.1`)
   - `app/src/main/java/com/personal/autofilemover/ui/MainActivity.kt` (added `enableEdgeToEdge()`)
   - `app/src/main/java/com/personal/autofilemover/receiver/BootReceiver.kt` (schedule `MaintenanceWorker` first; catch `ForegroundServiceStartNotAllowedException` and log error)
-  - `DECISIONS.md` (added D15 for `applicationId` change)
+  - `app/src/main/java/com/personal/autofilemover/AutoFileMoverApp.kt` (enforce `requireIntegrityMac` via `hasExistingKey()`; call `sealLegacyMigration()`)
+  - `app/src/main/java/com/personal/autofilemover/backup/RuleBackupAgent.kt` (explicit `requireIntegrityMac = false` during restore)
+  - `app/src/main/java/com/personal/autofilemover/data/SecureStorageCodec.kt` (one-time legacy migration gated on KeyStore key absence + `sealLegacyMigration()`, `needsReencode()`, `KeyStoreHmacIntegrity.hasExistingKey()`)
+  - `app/src/main/java/com/personal/autofilemover/data/RuleRepository.kt` (mandatory `.mac` verification, pre-write MAC computation, no swallowed MAC write errors)
+  - `app/src/main/java/com/personal/autofilemover/data/TransferLedger.kt` & `ActivityLogRepository.kt` (immediate re-encode on legacy plaintext load)
+  - `app/src/main/java/com/personal/autofilemover/engine/RetentionCleaner.kt` (pinned-FD `SecureDirectoryStream` attribute check before `deleteFile`)
+  - `app/src/main/java/com/personal/autofilemover/service/FolderWatcherManager.kt` & `FileWatcherService.kt` (path boundary + ancestor symlink validation before `FileObserver`)
+  - `app/src/test/java/com/personal/autofilemover/data/RuleRepositoryTest.kt` & `engine/RetentionCleanerTest.kt` (5 new security regression tests)
+  - `DECISIONS.md` (added D15, D16)
 - **Untracked**:
   - `LICENSE`
   - `README.md`
+  - `app/src/test/java/com/personal/autofilemover/service/FolderWatcherManagerTest.kt`
 
 ## Goal
 Verify and complete the Android 16 (API 36) target SDK upgrade for **AutoFileMover** (building on the committed OWASP MASVS v2.1.0 security baseline at `b5d3e93`) and produce a verified sideloadable debug APK.
@@ -41,26 +50,26 @@ See `DECISIONS.md` (D1–D15), especially:
 - Proposals P1 (release signing keystore) and P2 (recursive subfolder watching) are **not approved**.
 
 ## Verification Evidence
-### Passed (Stale)
-- `./gradlew.bat testDebugUnitTest --offline`: **26 / 26 passed** (0 failed, 0 errors, 0 skipped) across `FileMatcherTest` (3), `FileTransferEngineTest` (5), `RetentionCleanerTest` (6), `RuleRepositoryTest` (6), `SafPathResolverTest` (3), `TransferRuleSecurityTest` (3).
-  - **Checkpoint covered**: commit `b5d3e93` (carried from prior handoff; **stale** due to subsequent Target SDK 36 working-tree edits).
+### Passed (Current Working Tree)
+- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat testDebugUnitTest --no-daemon --offline`: **32 / 32 passed** (0 failed, 0 errors, 0 skipped) across `RuleRepositoryTest` (9), `FileMatcherTest` (3), `FileTransferEngineTest` (5), `RetentionCleanerTest` (8), `SafPathResolverTest` (3), `TransferRuleSecurityTest` (3), `FolderWatcherManagerTest` (1).
+  - **Checkpoint covered**: current working tree on `master` (HEAD `138bb5e` + API 36 / D15 / D16 edits).
 
 ### Failed
 - None recorded.
 
 ### Not Run (Current Working Tree)
-- `./gradlew.bat testDebugUnitTest --no-daemon` (unverified on current API 36 / AGP 8.9.1 / Gradle 8.11.1 working tree).
-- `./gradlew.bat assembleDebug --no-daemon` (debug APK needs rebuild to include security + API 36 changes).
+- `.\gradlew.bat assembleDebug --no-daemon` (debug APK needs rebuild to include API 36 + D16 security changes).
 - On-device smoke tests on Pixel 4a / 7a / 11 Pro.
 
 ## Pending Processes & Incomplete / Unverified Items
 - **Running processes**: None.
-- **Unverified edits**: API 36 upgrade in `app/build.gradle.kts`, `build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties`, `MainActivity.kt`, and `BootReceiver.kt`.
+- **Unverified items**: Debug APK assembly (`assembleDebug`) and on-device smoke testing on Pixel 4a / 7a / 11 Pro.
 
 ## Next Concrete Action
-Run unit tests and assemble the debug APK with JDK 18 (`JAVA_HOME` set to JDK 18), then update this file's Verification Evidence with the exact results:
+Assemble the debug APK with JDK 18 and update this file's Verification Evidence:
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'
+.\gradlew.bat assembleDebug --no-daemon
 ```
 If deploying via USB after a passing build:
 ```powershell

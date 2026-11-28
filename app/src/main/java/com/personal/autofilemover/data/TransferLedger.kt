@@ -104,8 +104,11 @@ class TransferLedger(
             isCorrupted = true
             return map
         }
+        var migratedFromLegacy = false
         val result = runCatching {
-            val rawText = codec.decode(storageFile.readBytes())
+            val rawBytes = storageFile.readBytes()
+            val rawText = codec.decode(rawBytes)
+            migratedFromLegacy = codec.needsReencode(rawBytes)
             val root = JSONObject(rawText)
             val keys = root.keys()
             while (keys.hasNext()) {
@@ -146,14 +149,20 @@ class TransferLedger(
                     storageFile.copyTo(backup, overwrite = false)
                 }
             }
+        } else if (migratedFromLegacy) {
+            runCatching { saveMap(map) }
         }
         return map
     }
 
     private fun saveInternal() {
+        saveMap(entries)
+    }
+
+    private fun saveMap(mapToSave: Map<String, LedgerEntry>) {
         storageFile.parentFile?.mkdirs()
         val root = JSONObject()
-        for ((path, entry) in entries) {
+        for ((path, entry) in mapToSave) {
             val obj = JSONObject().apply {
                 put("arrivalTimeMillis", entry.arrivalTimeMillis)
                 entry.sizeBytes?.let { put("sizeBytes", it) }

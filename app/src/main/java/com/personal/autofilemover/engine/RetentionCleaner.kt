@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SecureDirectoryStream
+import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
 
 class RetentionCleaner(
@@ -118,9 +119,40 @@ class RetentionCleaner(
         expectedSize: Long,
         expectedModTime: Long
     ): Boolean {
-        // Re-verify parent directory has not been swapped for a symlink right before deletion
+        // Verify parent directory has not been swapped for a symlink before opening
         if (hasUnsafeSymlink(destDir)) return false
 
+        // Prefer directory-FD-relative attribute verification and deletion when supported
+        val secureResult = runCatching {
+            Files.newDirectoryStream(destDir.toPath()).use { dirStream ->
+                if (dirStream is SecureDirectoryStream<Path>) {
+                    runCatching {
+                        val fileName = file.toPath().fileName
+                        val view = dirStream.getFileAttributeView(
+                            fileName,
+                            BasicFileAttributeView::class.java,
+                            LinkOption.NOFOLLOW_LINKS
+                        ) ?: return@runCatching false
+                        val attrsNow = view.readAttributes()
+                        if (!attrsNow.isRegularFile ||
+                            attrsNow.isSymbolicLink ||
+                            attrsNow.size() != expectedSize ||
+                            attrsNow.lastModifiedTime().toMillis() != expectedModTime
+                        ) {
+                            return@runCatching false
+                        }
+                        dirStream.deleteFile(fileName)
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        if (secureResult != null) return secureResult
+
+        // Fallback on filesystems without SecureDirectoryStream (e.g. Windows/FUSE)
+        if (hasUnsafeSymlink(destDir)) return false
         val attrsNow = runCatching {
             Files.readAttributes(
                 file.toPath(),
@@ -135,22 +167,6 @@ class RetentionCleaner(
         ) {
             return false
         }
-
-        // Prefer directory-FD-relative deletion when supported by the OS/filesystem
-        val secureDeleted = runCatching {
-            val stream = Files.newDirectoryStream(destDir.toPath())
-            stream.use { dirStream ->
-                if (dirStream is SecureDirectoryStream<Path>) {
-                    dirStream.deleteFile(file.toPath().fileName)
-                    true
-                } else {
-                    null
-                }
-            }
-        }.getOrNull()
-        if (secureDeleted != null) return secureDeleted
-
-        // Fallback on filesystems without SecureDirectoryStream (e.g. Windows/FUSE)
         if (hasUnsafeSymlink(destDir)) return false
         return runCatching { Files.deleteIfExists(file.toPath()) }.getOrDefault(false)
     }

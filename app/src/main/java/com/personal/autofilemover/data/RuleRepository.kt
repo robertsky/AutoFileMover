@@ -14,11 +14,14 @@ class RuleRepository(
     private val storageFile: File,
     private val allowedRoots: List<String> = TransferRule.DEFAULT_ALLOWED_ROOTS,
     private val forbiddenPaths: List<String> = emptyList(),
-    private val integrityMac: IntegrityMac? = null
+    private val integrityMac: IntegrityMac? = null,
+    requireIntegrityMac: Boolean = (integrityMac != null)
 ) {
     private val lock = Any()
     @Volatile
     private var primaryFileCorrupted: Boolean = false
+    @Volatile
+    private var enforceIntegrityMac: Boolean = requireIntegrityMac
     private val _config = MutableStateFlow(loadInternal())
     val config: StateFlow<AppConfig> = _config.asStateFlow()
 
@@ -97,6 +100,13 @@ class RuleRepository(
             val primary = parseConfigFile(storageFile)
             if (primary != null) {
                 primaryFileCorrupted = false
+                val mac = integrityMac
+                if (mac != null && !macFileFor(storageFile).exists()) {
+                    runCatching {
+                        writeMacSidecar(storageFile, storageFile.readBytes(), mac)
+                        enforceIntegrityMac = true
+                    }
+                }
                 return primary
             }
             primaryFileCorrupted = true
@@ -115,6 +125,17 @@ class RuleRepository(
 
     private fun macFileFor(file: File): File = File(file.parentFile, "${file.name}.mac")
 
+    private fun writeMacSidecar(targetFile: File, data: ByteArray, mac: IntegrityMac) {
+        val tag = mac.computeTag(data)
+        val macFile = macFileFor(targetFile)
+        val tmpMac = File(targetFile.parentFile, "${macFile.name}.tmp")
+        tmpMac.writeBytes(tag)
+        if (!tmpMac.renameTo(macFile)) {
+            macFile.writeBytes(tag)
+            tmpMac.delete()
+        }
+    }
+
     private fun parseConfigFile(file: File): AppConfig? {
         if (!file.exists() || file.length() > MAX_CONFIG_BYTES) return null
         return runCatching {
@@ -122,7 +143,11 @@ class RuleRepository(
             val mac = integrityMac
             if (mac != null) {
                 val sidecar = macFileFor(file)
-                if (sidecar.exists()) {
+                if (!sidecar.exists()) {
+                    if (enforceIntegrityMac) {
+                        return null
+                    }
+                } else {
                     val expectedTag = sidecar.readBytes()
                     if (!mac.verifyTag(bytes, expectedTag)) {
                         return null
@@ -196,6 +221,9 @@ class RuleRepository(
         }
         val serialized = root.toString(2)
         val serializedBytes = serialized.toByteArray(Charsets.UTF_8)
+        // Compute MAC before mutating storageFile so MAC failures never leave config.json unsigned
+        val computedTag = integrityMac?.computeTag(serializedBytes)
+
         if (storageFile.exists() && !primaryFileCorrupted) {
             runCatching {
                 val backupFile = File(storageFile.parentFile, "${storageFile.name}.bak")
@@ -212,17 +240,15 @@ class RuleRepository(
             storageFile.writeBytes(serializedBytes)
             tmpFile.delete()
         }
-        integrityMac?.let { mac ->
-            runCatching {
-                val tag = mac.computeTag(serializedBytes)
-                val macFile = macFileFor(storageFile)
-                val tmpMac = File(storageFile.parentFile, "${macFile.name}.tmp")
-                tmpMac.writeBytes(tag)
-                if (!tmpMac.renameTo(macFile)) {
-                    macFile.writeBytes(tag)
-                    tmpMac.delete()
-                }
+        if (computedTag != null) {
+            val macFile = macFileFor(storageFile)
+            val tmpMac = File(storageFile.parentFile, "${macFile.name}.tmp")
+            tmpMac.writeBytes(computedTag)
+            if (!tmpMac.renameTo(macFile)) {
+                macFile.writeBytes(computedTag)
+                tmpMac.delete()
             }
+            enforceIntegrityMac = true
         }
         primaryFileCorrupted = false
     }

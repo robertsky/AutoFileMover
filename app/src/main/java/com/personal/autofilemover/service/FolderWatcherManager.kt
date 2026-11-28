@@ -19,7 +19,9 @@ import java.util.concurrent.ConcurrentHashMap
 class FolderWatcherManager(
     private val scope: CoroutineScope,
     private val transferEngine: FileTransferEngine,
-    private val logRepository: ActivityLogRepository
+    private val logRepository: ActivityLogRepository,
+    private val allowedRoots: List<String> = emptyList(),
+    private val forbiddenPaths: List<String> = emptyList()
 ) {
     private data class PendingEvent(
         val targetFile: File,
@@ -80,8 +82,9 @@ class FolderWatcherManager(
 
         var activeFolderCount = 0
         for ((canonicalDir, dirRules) in groupedBySource) {
+            val safeRules = dirRules.filter { isWatchDirectoryAllowed(it.sourceDir) }
             val dir = File(canonicalDir)
-            if (!dir.exists() || !dir.isDirectory || Files.isSymbolicLink(dir.toPath())) {
+            if (safeRules.isEmpty() || !dir.exists() || !dir.isDirectory || !isWatchDirectoryAllowed(dir.path)) {
                 logRepository.append(
                     LogType.INFO,
                     "Skipped watching missing or invalid folder: $canonicalDir"
@@ -110,7 +113,7 @@ class FolderWatcherManager(
                     val dedupKey = targetFile.absolutePath
                     if (!inFlightPaths.add(dedupKey)) return
 
-                    val result = channel.trySend(PendingEvent(targetFile, canonicalDir, dirRules, dedupKey))
+                    val result = channel.trySend(PendingEvent(targetFile, canonicalDir, safeRules, dedupKey))
                     if (result.isFailure) {
                         inFlightPaths.remove(dedupKey)
                     }
@@ -126,6 +129,34 @@ class FolderWatcherManager(
 
     fun stopAll() = synchronized(lock) {
         stopAllLocked()
+    }
+
+    internal fun isWatchDirectoryAllowed(rawPath: String): Boolean {
+        if (allowedRoots.isNotEmpty() || forbiddenPaths.isNotEmpty()) {
+            if (TransferRule.validateFolderPath(
+                    rawPath = rawPath,
+                    label = "Source folder",
+                    allowedRoots = allowedRoots,
+                    forbiddenPaths = forbiddenPaths
+                ) != null
+            ) {
+                return false
+            }
+        }
+        val dir = File(rawPath)
+        val boundary = findBoundaryFor(dir)
+        return !TransferRule.hasSymlinkComponent(dir, boundary)
+    }
+
+    private fun findBoundaryFor(dir: File): File? {
+        if (allowedRoots.isEmpty()) return dir.parentFile?.parentFile
+        val canonicalDir = TransferRule.canonicalizePathOrNull(dir.path) ?: return null
+        val matched = allowedRoots.firstOrNull { root ->
+            val canonicalRoot = TransferRule.canonicalizePathOrNull(root) ?: return@firstOrNull false
+            canonicalDir.equals(canonicalRoot, ignoreCase = true) ||
+                canonicalDir.startsWith("$canonicalRoot/", ignoreCase = true)
+        } ?: return null
+        return File(matched)
     }
 
     private fun stopAllLocked() {

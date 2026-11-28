@@ -1,5 +1,7 @@
 package com.personal.autofilemover.engine
 
+import com.personal.autofilemover.data.KeyStoreAeadStorageCodec
+import com.personal.autofilemover.data.StorageCodec
 import com.personal.autofilemover.data.TransferLedger
 import com.personal.autofilemover.model.RetentionUnit
 import com.personal.autofilemover.model.TransferRule
@@ -10,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class RetentionCleanerTest {
     @get:Rule
@@ -196,5 +199,56 @@ class RetentionCleanerTest {
         assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
         assertTrue(pdf.exists())
         assertFalse(ledger.contains(pdf.absolutePath))
+    }
+
+    @Test
+    fun keyStoreAeadStorageCodec_rejectsPlaintextWhenKeyAlreadyExists() {
+        val sealedCodec = KeyStoreAeadStorageCodec(
+            allowLegacyPlaintextMigration = true,
+            keyExistsProvider = { true }
+        )
+        var threw = false
+        try {
+            sealedCodec.decode("""{"/storage/emulated/0/Documents/a.pdf": 1000}""".toByteArray(Charsets.UTF_8))
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun transferLedger_reencodesLegacyPlaintextOnLoadAndPausesOnTamperedPlaintextOnceSealed() {
+        val dstDir = tempFolder.newFolder("dst7")
+        val pdf = File(dstDir, "doc.pdf").apply { writeText("content") }
+        val escapedPath = pdf.canonicalPath.replace("\\", "\\\\")
+        val legacyJson = """{"$escapedPath": {"arrivalTimeMillis": 1000, "sizeBytes": ${pdf.length()}, "lastModifiedMillis": ${pdf.lastModified()}}}"""
+
+        val ledgerFile = File(tempFolder.root, "migrating_ledger.json").apply {
+            writeText(legacyJson)
+        }
+
+        // Stub codec with "ENC:" envelope that allows one-time legacy migration until sealed
+        var sealed = false
+        val stubCodec = object : StorageCodec {
+            override fun encode(plaintext: String): ByteArray = "ENC:$plaintext".toByteArray(Charsets.UTF_8)
+            override fun needsReencode(bytes: ByteArray): Boolean = !bytes.toString(Charsets.UTF_8).startsWith("ENC:")
+            override fun decode(bytes: ByteArray): String {
+                val text = bytes.toString(Charsets.UTF_8)
+                if (text.startsWith("ENC:")) return text.removePrefix("ENC:")
+                if (!sealed && text.trimStart().startsWith("{")) return text
+                throw IOException("Plaintext rejected after migration")
+            }
+        }
+
+        // First load migrates legacy plaintext and immediately re-encodes on disk
+        val migratedLedger = TransferLedger(ledgerFile, codec = stubCodec)
+        assertFalse(migratedLedger.isCorrupted)
+        assertTrue(ledgerFile.readText().startsWith("ENC:"))
+
+        // Once sealed, injecting plaintext JSON must fail closed and mark ledger corrupted
+        sealed = true
+        ledgerFile.writeText(legacyJson)
+        val tamperedLedger = TransferLedger(ledgerFile, codec = stubCodec)
+        assertTrue(tamperedLedger.isCorrupted)
     }
 }

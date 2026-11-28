@@ -45,7 +45,8 @@ class RuleBackupAgent : BackupAgent() {
                 storageFile = configFile,
                 allowedRoots = AutoFileMoverApp.resolveAllowedRoots(),
                 forbiddenPaths = forbidden,
-                integrityMac = KeyStoreHmacIntegrity()
+                integrityMac = KeyStoreHmacIntegrity(),
+                requireIntegrityMac = false
             )
             val disabled = repo.disableAllForRestore()
             if (disabled.rules.isNotEmpty()) {

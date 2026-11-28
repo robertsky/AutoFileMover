@@ -225,4 +225,95 @@ class RuleRepositoryTest {
         assertEquals("r1", reloaded.getConfig().rules.first().id)
         assertEquals("/storage/emulated/0/Documents/PDFs", reloaded.getConfig().rules.first().destinationDir)
     }
+
+    @Test
+    fun integrityMac_rejectsDeletedMacSidecarWhenRequired() {
+        val testMac = object : IntegrityMac {
+            override fun computeTag(data: ByteArray): ByteArray {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                md.update("test-secret".toByteArray())
+                return md.digest(data)
+            }
+        }
+        val file = File(tempFolder.root, "stripped_mac_config.json")
+        val repo = RuleRepository(file, integrityMac = testMac)
+        repo.setMonitoringEnabled(true)
+        repo.upsertRule(
+            TransferRule(
+                id = "r1",
+                sourceDir = "/storage/emulated/0/Download",
+                destinationDir = "/storage/emulated/0/Documents/PDFs",
+                extensions = listOf("pdf")
+            )
+        )
+
+        // Delete primary .mac sidecar and tamper with config.json; also delete .bak.mac
+        File(tempFolder.root, "stripped_mac_config.json.mac").delete()
+        File(tempFolder.root, "stripped_mac_config.json.bak.mac").delete()
+        file.writeText(file.readText().replace("Documents/PDFs", "Documents/Injected"))
+
+        val reloaded = RuleRepository(file, integrityMac = testMac, requireIntegrityMac = true)
+        assertFalse(reloaded.getConfig().monitoringEnabled)
+        assertTrue(reloaded.getConfig().rules.isEmpty())
+    }
+
+    @Test
+    fun integrityMac_restoreModeAllowsMissingMacAndMintsFreshSidecar() {
+        val testMac = object : IntegrityMac {
+            override fun computeTag(data: ByteArray): ByteArray {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                md.update("restore-secret".toByteArray())
+                return md.digest(data)
+            }
+        }
+        val file = File(tempFolder.root, "restored_no_mac.json")
+        file.writeText(
+            """
+            {
+              "monitoringEnabled": true,
+              "rules": [
+                {
+                  "id": "r1",
+                  "sourceDir": "/storage/emulated/0/Download",
+                  "destinationDir": "/storage/emulated/0/Documents/PDFs",
+                  "extensions": ["pdf"],
+                  "enabled": true
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val restoreRepo = RuleRepository(file, integrityMac = testMac, requireIntegrityMac = false)
+        val disabled = restoreRepo.disableAllForRestore()
+        assertFalse(disabled.monitoringEnabled)
+        assertEquals(1, disabled.rules.size)
+        assertFalse(disabled.rules.first().enabled)
+        assertTrue(File(tempFolder.root, "restored_no_mac.json.mac").exists())
+
+        // Subsequent strict load succeeds using the freshly minted .mac
+        val strictRepo = RuleRepository(file, integrityMac = testMac, requireIntegrityMac = true)
+        assertEquals(1, strictRepo.getConfig().rules.size)
+        assertFalse(strictRepo.getConfig().rules.first().enabled)
+    }
+
+    @Test
+    fun integrityMac_saveFailsWithoutOverwritingConfigWhenMacFails() {
+        val failingMac = object : IntegrityMac {
+            override fun computeTag(data: ByteArray): ByteArray {
+                throw IllegalStateException("KeyStore unavailable")
+            }
+        }
+        val file = File(tempFolder.root, "failing_mac_config.json")
+        val repo = RuleRepository(file, integrityMac = failingMac)
+
+        var threw = false
+        try {
+            repo.setMonitoringEnabled(true)
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertFalse(file.exists())
+    }
 }

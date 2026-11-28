@@ -132,6 +132,15 @@ This document records durable architectural, technical, product, and workflow de
 - **Decision**: Change `applicationId` in `app/build.gradle.kts` from `com.personal.autofilemover` to `com.robertsky.autofilemover`, keeping `namespace` and Kotlin source packages at `com.personal.autofilemover`.
 - **Rationale**: Uses the author's personal reverse-domain identifier for the installed Android app while avoiding unnecessary source-package churn. Note that Android treats the new `applicationId` as a separate app from any prior `com.personal.autofilemover` installation.
 
+### D16. Follow-Up OWASP MASVS v2.1.0 Audit Remediations (Updates D13)
+- **Status**: **Implemented (Uncommitted)** (approved by user on 2026-11-28).
+- **Decision**:
+  - **One-Time AEAD Migration & Plaintext Rejection (`SecureStorageCodec.kt`, `TransferLedger.kt`, `ActivityLogRepository.kt`, `AutoFileMoverApp.kt`)**: Gate legacy plaintext JSON decoding in `KeyStoreAeadStorageCodec` on KeyStore key absence (`!hasExistingKey()`), immediately re-encode legacy plaintext ledger/log files on load (`StorageCodec.needsReencode`), and seal the migration flag (`sealLegacyMigration()`) after startup so forged plaintext cannot bypass AES-256-GCM authentication.
+  - **Mandatory Local HMAC Sidecar (`RuleRepository.kt`, `RuleBackupAgent.kt`, `AutoFileMoverApp.kt`)**: Require `config.json.mac` by default whenever `integrityMac != null` (gated on `KeyStoreHmacIntegrity.hasExistingKey()` at startup for seamless upgrade), compute HMAC before overwriting `config.json` without swallowing write errors, and permit missing `.mac` only during `RuleBackupAgent.onRestoreFinished()` (`requireIntegrityMac = false`), which immediately disables rules and mints a fresh local `.mac`.
+  - **Pinned-FD `SecureDirectoryStream` Verification (`RetentionCleaner.kt`)**: Inside `deleteFileSafely()`, open `SecureDirectoryStream` first and verify `BasicFileAttributeView` (`LinkOption.NOFOLLOW_LINKS`) directly through the pinned directory FD before calling `dirStream.deleteFile(...)`.
+  - **Watcher Path & Ancestor Symlink Validation (`FolderWatcherManager.kt`, `FileWatcherService.kt`)**: Pass `allowedRoots` and `forbiddenPaths` into `FolderWatcherManager` and validate each watched directory with `TransferRule.validateFolderPath(...)` and `hasSymlinkComponent(...)` before starting `FileObserver`.
+- **Rationale**: Closes MAC-stripping and plaintext-downgrade bypasses in local storage, eliminates the residual TOCTOU window prior to `SecureDirectoryStream` deletion, and enforces path/symlink defense-in-depth before attaching `inotify` watchers.
+
 ---
 
 ## Proposals & Open Conflicts

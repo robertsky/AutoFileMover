@@ -36,7 +36,9 @@ class FileWatcherService : Service() {
         watcherManager = FolderWatcherManager(
             scope = serviceScope,
             transferEngine = app.transferEngine,
-            logRepository = app.activityLogRepository
+            logRepository = app.activityLogRepository,
+            allowedRoots = app.allowedRoots,
+            forbiddenPaths = app.forbiddenPaths
         )
     }
 

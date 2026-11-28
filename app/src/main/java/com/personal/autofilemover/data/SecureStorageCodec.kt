@@ -18,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
 interface StorageCodec {
     fun encode(plaintext: String): ByteArray
     fun decode(bytes: ByteArray): String
+    fun needsReencode(bytes: ByteArray): Boolean = false
 }
 
 object PlaintextStorageCodec : StorageCodec {
@@ -48,8 +49,20 @@ interface IntegrityMac {
  */
 class KeyStoreAeadStorageCodec(
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
-    private val allowLegacyPlaintextMigration: Boolean = true
+    allowLegacyPlaintextMigration: Boolean = true,
+    keyExistsProvider: () -> Boolean = { hasExistingKeyInKeyStore(keyAlias) }
 ) : StorageCodec {
+    @Volatile
+    private var legacyMigrationAllowed: Boolean =
+        allowLegacyPlaintextMigration && !runCatching { keyExistsProvider() }.getOrDefault(true)
+
+    fun sealLegacyMigration() {
+        legacyMigrationAllowed = false
+    }
+
+    override fun needsReencode(bytes: ByteArray): Boolean {
+        return bytes.isNotEmpty() && !hasMagicHeader(bytes)
+    }
 
     override fun encode(plaintext: String): ByteArray {
         val secretKey = getOrCreateKey()
@@ -85,7 +98,7 @@ class KeyStoreAeadStorageCodec(
             return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
         }
 
-        if (allowLegacyPlaintextMigration && looksLikeLegacyJson(bytes)) {
+        if (legacyMigrationAllowed && looksLikeLegacyJson(bytes)) {
             return bytes.toString(Charsets.UTF_8)
         }
         throw IOException("Unrecognized or tampered storage format")
@@ -134,6 +147,11 @@ class KeyStoreAeadStorageCodec(
         private const val GCM_TAG_LENGTH_BITS = 128
         private const val GCM_TAG_LENGTH_BYTES = 16
         private val MAGIC = byteArrayOf('A'.code.toByte(), 'F'.code.toByte(), 'M'.code.toByte(), '1'.code.toByte())
+
+        private fun hasExistingKeyInKeyStore(alias: String): Boolean {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            return keyStore.containsAlias(alias)
+        }
     }
 }
 
@@ -143,6 +161,13 @@ class KeyStoreAeadStorageCodec(
 class KeyStoreHmacIntegrity(
     private val keyAlias: String = DEFAULT_KEY_ALIAS
 ) : IntegrityMac {
+
+    fun hasExistingKey(): Boolean {
+        return runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            keyStore.containsAlias(keyAlias)
+        }.getOrDefault(true)
+    }
 
     override fun computeTag(data: ByteArray): ByteArray {
         val key = getOrCreateKey()

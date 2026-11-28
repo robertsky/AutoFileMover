@@ -51,7 +51,8 @@ class AutoFileMoverApp : Application() {
             storageFile = File(filesDir, "config.json"),
             allowedRoots = allowedRoots,
             forbiddenPaths = forbiddenPaths,
-            integrityMac = configIntegrityMac
+            integrityMac = configIntegrityMac,
+            requireIntegrityMac = configIntegrityMac.hasExistingKey()
         )
         transferLedger = TransferLedger(
             storageFile = File(filesDir, "transfer_ledger.json"),
@@ -61,6 +62,7 @@ class AutoFileMoverApp : Application() {
             storageFile = File(filesDir, "activity_log.json"),
             codec = localAeadCodec
         )
+        localAeadCodec.sealLegacyMigration()
 
         val sharedFileLock = Any()
 
