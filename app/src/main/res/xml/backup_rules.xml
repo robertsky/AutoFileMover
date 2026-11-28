@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Back up only transfer rules (config.json) on Android 11 (API 30). -->
+    <include domain="file" path="config.json" />
+</full-backup-content>
