@@ -1,6 +1,6 @@
 # Handoff Snapshot — AutoFileMover
 
-- **Status**: `ready-for-handoff`
+- **Status**: `complete`
 - **Coordination**: No active agent editing after this checkpoint (single-editor workspace note, not an enforced lock).
 - **Last Updated**: 2026-11-28
 - **Quota / Credits**: unknown (not exposed)
@@ -52,25 +52,28 @@ See `DECISIONS.md` (D1–D15), especially:
 ## Verification Evidence
 ### Passed (Current Working Tree)
 - `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat testDebugUnitTest --no-daemon --offline`: **32 / 32 passed** (0 failed, 0 errors, 0 skipped) across `RuleRepositoryTest` (9), `FileMatcherTest` (3), `FileTransferEngineTest` (5), `RetentionCleanerTest` (8), `SafPathResolverTest` (3), `TransferRuleSecurityTest` (3), `FolderWatcherManagerTest` (1).
+- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat assembleDebug --no-daemon --offline`: **BUILD SUCCESSFUL** -> `app/build/outputs/apk/debug/app-debug.apk` (23,679,409 bytes, built 2026-11-28).
+- **On-device smoke test on Pixel 11 Pro (Android 17 / API 37)** via Wi-Fi ADB (host/port stored in gitignored `local.properties` as `adb.wifi.host` / `adb.wifi.port`):
+  - Installed `app-debug.apk` (`com.robertsky.autofilemover`), granted `MANAGE_EXTERNAL_STORAGE` & `POST_NOTIFICATIONS`, cold-launched `MainActivity` cleanly (no `AndroidRuntime` errors).
+  - Verified `FileWatcherService` foreground service (`isForeground=true`, `types=0x40000000` / `specialUse`).
+  - Verified instant `FileObserver` transfer of a `.pdf` file from `_afm_smoke_src` to `_afm_smoke_dst`.
+  - Verified `transfer_ledger.json` and `activity_log.json` written with `AFM1` KeyStore AES-256-GCM header, `config.json.mac` / `config.json.bak.mac` (32-byte HMAC-SHA256) minted, and `FLAG_SECURE` active on `MainActivity`.
+  - Verified ledger-tracked auto-deletion removed expired `instant_smoke.pdf` while preserving untracked `untracked_keep.pdf`; cleaned up temporary smoke folders and config afterward.
+  - **User-verified**: Reboot persistence (`BOOT_COMPLETED`) confirmed on Pixel 11 Pro after device restart.
   - **Checkpoint covered**: current working tree on `master` (HEAD `138bb5e` + API 36 / D15 / D16 edits).
 
 ### Failed
 - None recorded.
 
 ### Not Run (Current Working Tree)
-- `.\gradlew.bat assembleDebug --no-daemon` (debug APK needs rebuild to include API 36 + D16 security changes).
-- On-device smoke tests on Pixel 4a / 7a / 11 Pro.
+- Optional secondary-device checks on Pixel 4a / Pixel 7a.
 
 ## Pending Processes & Incomplete / Unverified Items
 - **Running processes**: None.
-- **Unverified items**: Debug APK assembly (`assembleDebug`) and on-device smoke testing on Pixel 4a / 7a / 11 Pro.
+- **Unverified items**: None for current acceptance criteria (optional Pixel 4a / 7a sideload checks remain user-optional).
 
 ## Next Concrete Action
-Assemble the debug APK with JDK 18 and update this file's Verification Evidence:
-```powershell
-$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'
-.\gradlew.bat assembleDebug --no-daemon
-```
+Review uncommitted changes (`git status` / `git diff`) and commit when ready (no commit/push performed without explicit user approval).
 If deploying via USB after a passing build:
 ```powershell
 adb install -r app/build/outputs/apk/debug/app-debug.apk
