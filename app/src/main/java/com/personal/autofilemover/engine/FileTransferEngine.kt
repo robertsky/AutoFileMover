@@ -130,11 +130,21 @@ class FileTransferEngine(
         return try {
             val destinationFile = moveWithCollisionRetry(sourceFile, destDir)
             val now = nowProvider()
+            val destAttrs = runCatching {
+                Files.readAttributes(
+                    destinationFile.toPath(),
+                    BasicFileAttributes::class.java,
+                    LinkOption.NOFOLLOW_LINKS
+                )
+            }.getOrNull()
+            val destSha256 = TransferLedger.computeSha256(destinationFile.toPath())
             ledger.recordTransfer(
                 destinationPath = destinationFile.absolutePath,
                 timestampMillis = now,
-                sizeBytes = destinationFile.length(),
-                lastModifiedMillis = destinationFile.lastModified()
+                sizeBytes = destAttrs?.size() ?: destinationFile.length(),
+                lastModifiedMillis = destAttrs?.lastModifiedTime()?.toMillis() ?: destinationFile.lastModified(),
+                ruleId = rule.id,
+                sha256 = destSha256
             )
             logRepository?.append(
                 LogType.MOVED,

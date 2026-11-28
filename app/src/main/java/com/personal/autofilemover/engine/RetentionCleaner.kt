@@ -9,8 +9,10 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SecureDirectoryStream
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
 
 class RetentionCleaner(
     private val ledger: TransferLedger,
@@ -49,14 +51,17 @@ class RetentionCleaner(
                 if (Files.isSymbolicLink(file.toPath())) continue
                 if (!file.isFile) continue
                 if (FileMatcher.isTemporaryOrHidden(file.name)) continue
+                if (!FileMatcher.matches(file.name, rule.extensions)) continue
 
                 // Only auto-delete files explicitly tracked in TransferLedger
                 val entry = ledger.getEntry(file.absolutePath) ?: continue
 
-                // Require complete metadata for TOCTOU verification; refuse legacy/incomplete entries
+                // Require complete metadata (ruleId, size, mtime, SHA-256) for scoping and identity checks
+                val entryRuleId = entry.ruleId
                 val expectedSize = entry.sizeBytes
                 val expectedModTime = entry.lastModifiedMillis
-                if (expectedSize == null || expectedModTime == null) {
+                val expectedSha256 = entry.sha256
+                if (entryRuleId == null || expectedSize == null || expectedModTime == null || expectedSha256 == null) {
                     ledger.remove(file.absolutePath)
                     logRepository?.append(
                         LogType.INFO,
@@ -66,7 +71,10 @@ class RetentionCleaner(
                     continue
                 }
 
-                // TOCTOU protection: verify the file was not replaced/modified since transfer
+                // Never delete a file that was moved by a different rule sharing the same destination folder
+                if (entryRuleId != rule.id) continue
+
+                // Fast metadata check: skip and untrack files whose size or mtime changed since transfer
                 val attrs = runCatching {
                     Files.readAttributes(
                         file.toPath(),
@@ -89,21 +97,32 @@ class RetentionCleaner(
                 }
 
                 if (now - entry.arrivalTimeMillis >= retentionMillis) {
-                    if (deleteFileSafely(destDir, file, expectedSize, expectedModTime)) {
-                        ledger.remove(file.absolutePath)
-                        deletedCount++
-                        logRepository?.append(
-                            LogType.DELETED,
-                            "Auto-deleted ${file.name} from ${destDir.name}",
-                            now
-                        )
-                        onFileDeleted(file)
-                    } else {
-                        logRepository?.append(
-                            LogType.ERROR,
-                            "Failed to auto-delete ${file.name} from ${destDir.name}",
-                            now
-                        )
+                    when (deleteFileSafely(destDir, file, expectedSize, expectedModTime, expectedSha256)) {
+                        DeleteOutcome.DELETED -> {
+                            ledger.remove(file.absolutePath)
+                            deletedCount++
+                            logRepository?.append(
+                                LogType.DELETED,
+                                "Auto-deleted ${file.name} from ${destDir.name}",
+                                now
+                            )
+                            onFileDeleted(file)
+                        }
+                        DeleteOutcome.MISMATCH -> {
+                            ledger.remove(file.absolutePath)
+                            logRepository?.append(
+                                LogType.INFO,
+                                "Skipped auto-delete for modified/replaced file ${file.name} in ${destDir.name}",
+                                now
+                            )
+                        }
+                        DeleteOutcome.FAILED -> {
+                            logRepository?.append(
+                                LogType.ERROR,
+                                "Failed to auto-delete ${file.name} from ${destDir.name}",
+                                now
+                            )
+                        }
                     }
                 }
             }
@@ -113,16 +132,23 @@ class RetentionCleaner(
         deletedCount
     }
 
+    private enum class DeleteOutcome {
+        DELETED,
+        MISMATCH,
+        FAILED
+    }
+
     private fun deleteFileSafely(
         destDir: File,
         file: File,
         expectedSize: Long,
-        expectedModTime: Long
-    ): Boolean {
+        expectedModTime: Long,
+        expectedSha256: String
+    ): DeleteOutcome {
         // Verify parent directory has not been swapped for a symlink before opening
-        if (hasUnsafeSymlink(destDir)) return false
+        if (hasUnsafeSymlink(destDir)) return DeleteOutcome.FAILED
 
-        // Prefer directory-FD-relative attribute verification and deletion when supported
+        // Prefer directory-FD-relative attribute, content-hash, and deletion when supported
         val secureResult = runCatching {
             Files.newDirectoryStream(destDir.toPath()).use { dirStream ->
                 if (dirStream is SecureDirectoryStream<Path>) {
@@ -132,18 +158,32 @@ class RetentionCleaner(
                             fileName,
                             BasicFileAttributeView::class.java,
                             LinkOption.NOFOLLOW_LINKS
-                        ) ?: return@runCatching false
+                        ) ?: return@runCatching DeleteOutcome.FAILED
                         val attrsNow = view.readAttributes()
-                        if (!attrsNow.isRegularFile ||
-                            attrsNow.isSymbolicLink ||
-                            attrsNow.size() != expectedSize ||
+                        if (!attrsNow.isRegularFile || attrsNow.isSymbolicLink) {
+                            return@runCatching DeleteOutcome.MISMATCH
+                        }
+                        if (attrsNow.size() != expectedSize ||
                             attrsNow.lastModifiedTime().toMillis() != expectedModTime
                         ) {
-                            return@runCatching false
+                            return@runCatching DeleteOutcome.MISMATCH
+                        }
+                        val actualSha256 = dirStream.newByteChannel(
+                            fileName,
+                            setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                        ).use { channel ->
+                            TransferLedger.computeSha256(channel)
+                        }
+                        if (!MessageDigest.isEqual(
+                                actualSha256.toByteArray(Charsets.UTF_8),
+                                expectedSha256.lowercase().toByteArray(Charsets.UTF_8)
+                            )
+                        ) {
+                            return@runCatching DeleteOutcome.MISMATCH
                         }
                         dirStream.deleteFile(fileName)
-                        true
-                    }.getOrDefault(false)
+                        DeleteOutcome.DELETED
+                    }.getOrDefault(DeleteOutcome.FAILED)
                 } else {
                     null
                 }
@@ -152,23 +192,35 @@ class RetentionCleaner(
         if (secureResult != null) return secureResult
 
         // Fallback on filesystems without SecureDirectoryStream (e.g. Windows/FUSE)
-        if (hasUnsafeSymlink(destDir)) return false
+        if (hasUnsafeSymlink(destDir)) return DeleteOutcome.FAILED
         val attrsNow = runCatching {
             Files.readAttributes(
                 file.toPath(),
                 BasicFileAttributes::class.java,
                 LinkOption.NOFOLLOW_LINKS
             )
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: return DeleteOutcome.FAILED
         if (!attrsNow.isRegularFile ||
             attrsNow.isSymbolicLink ||
             attrsNow.size() != expectedSize ||
             attrsNow.lastModifiedTime().toMillis() != expectedModTime
         ) {
-            return false
+            return DeleteOutcome.MISMATCH
         }
-        if (hasUnsafeSymlink(destDir)) return false
-        return runCatching { Files.deleteIfExists(file.toPath()) }.getOrDefault(false)
+        val actualSha256 = TransferLedger.computeSha256(file.toPath()) ?: return DeleteOutcome.FAILED
+        if (!MessageDigest.isEqual(
+                actualSha256.toByteArray(Charsets.UTF_8),
+                expectedSha256.lowercase().toByteArray(Charsets.UTF_8)
+            )
+        ) {
+            return DeleteOutcome.MISMATCH
+        }
+        if (hasUnsafeSymlink(destDir)) return DeleteOutcome.FAILED
+        return if (runCatching { Files.deleteIfExists(file.toPath()) }.getOrDefault(false)) {
+            DeleteOutcome.DELETED
+        } else {
+            DeleteOutcome.FAILED
+        }
     }
 
     private fun isPathAllowedAtRuntime(path: String): Boolean {

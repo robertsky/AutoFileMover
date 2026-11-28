@@ -136,6 +136,48 @@ class TransferRuleSecurityTest {
     }
 
     @Test
+    fun wouldCreateCycle_handlesDenseDiamondExtensionGraphInPolynomialTime() {
+        // 18-layer diamond DAG with 20 extensions would explode under subset-carrying DFS (2^18+ states)
+        val allExts = (1..20).map { "ext$it" }
+        val rules = mutableListOf<TransferRule>()
+        for (i in 0 until 18) {
+            val from = "/storage/emulated/0/Node$i"
+            val to = "/storage/emulated/0/Node${i + 1}"
+            rules.add(
+                TransferRule(
+                    id = "edge-${i}-a",
+                    sourceDir = from,
+                    destinationDir = to,
+                    extensions = allExts.filterIndexed { idx, _ -> idx != i }
+                )
+            )
+            rules.add(
+                TransferRule(
+                    id = "edge-${i}-b",
+                    sourceDir = from,
+                    destinationDir = to,
+                    extensions = allExts.filterIndexed { idx, _ -> idx != (i + 1) % allExts.size }
+                )
+            )
+        }
+        val closingRule = TransferRule(
+            id = "close",
+            sourceDir = "/storage/emulated/0/Node18",
+            destinationDir = "/storage/emulated/0/Node0",
+            extensions = allExts
+        )
+        assertTrue(TransferRule.wouldCreateCycle(closingRule, rules))
+
+        val nonClosingRule = TransferRule(
+            id = "non-close",
+            sourceDir = "/storage/emulated/0/Node18",
+            destinationDir = "/storage/emulated/0/Node19",
+            extensions = allExts
+        )
+        assertFalse(TransferRule.wouldCreateCycle(nonClosingRule, rules))
+    }
+
+    @Test
     fun checkAndCreateMissingDirectories_detectsAndSafelyCreatesWithinAllowedRoot() {
         val allowedRoot = tempFolder.newFolder("storage_root")
         val existingSrc = File(allowedRoot, "Download").apply { mkdirs() }

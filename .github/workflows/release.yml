@@ -71,8 +71,32 @@ jobs:
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
-          version=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          expected_package='com.robertsky.autofilemover'
+          expected_cert_sha256='15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c'
+
+          verify_out=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk")
+          echo "$verify_out"
+          if ! grep -qi "Signer #1 certificate SHA-256 digest: ${expected_cert_sha256}" <<< "$verify_out"; then
+            echo '::error::APK signing certificate SHA-256 does not match the expected permanent release key.'
+            exit 1
+          fi
+          if ! grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$verify_out" && \
+             ! grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' <<< "$verify_out"; then
+            echo '::error::APK must be verified using APK Signature Scheme v2 or v3.'
+            exit 1
+          fi
+
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+          pkg=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")
+          if [[ "$pkg" != "$expected_package" ]]; then
+            echo "::error::Unexpected package name '$pkg' (expected '$expected_package')."
+            exit 1
+          fi
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            echo '::error::Release APK must not have android:debuggable enabled.'
+            exit 1
+          fi
+          version=$(sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" <<< "$badging")
           if [[ -z "$version" || "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo '::error::Tag must match the APK versionName (vX.Y.Z).'
             exit 1

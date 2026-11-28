@@ -2,11 +2,19 @@ package com.personal.autofilemover.data
 
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.security.MessageDigest
 
 data class LedgerEntry(
     val arrivalTimeMillis: Long,
     val sizeBytes: Long? = null,
-    val lastModifiedMillis: Long? = null
+    val lastModifiedMillis: Long? = null,
+    val ruleId: String? = null,
+    val sha256: String? = null
 )
 
 /**
@@ -30,17 +38,23 @@ class TransferLedger(
         destinationPath: String,
         timestampMillis: Long,
         sizeBytes: Long? = null,
-        lastModifiedMillis: Long? = null
+        lastModifiedMillis: Long? = null,
+        ruleId: String? = null,
+        sha256: String? = null
     ) = synchronized(lock) {
         val file = File(destinationPath)
-        val resolvedSize = sizeBytes ?: if (file.exists() && file.isFile) file.length() else null
-        val resolvedModified = lastModifiedMillis ?: if (file.exists() && file.isFile) file.lastModified() else null
+        val isRegular = file.exists() && file.isFile && !Files.isSymbolicLink(file.toPath())
+        val resolvedSize = sizeBytes ?: if (isRegular) file.length() else null
+        val resolvedModified = lastModifiedMillis ?: if (isRegular) file.lastModified() else null
+        val resolvedSha256 = sha256 ?: if (isRegular) computeSha256(file.toPath()) else null
 
         val key = normalizePath(destinationPath)
         entries[key] = LedgerEntry(
             arrivalTimeMillis = timestampMillis,
             sizeBytes = resolvedSize,
-            lastModifiedMillis = resolvedModified
+            lastModifiedMillis = resolvedModified,
+            ruleId = ruleId,
+            sha256 = resolvedSha256
         )
         if (entries.size > maxEntries) {
             pruneMissingLocked()
@@ -127,10 +141,22 @@ class TransferLedger(
                         } else {
                             null
                         }
+                        val ruleId = if (raw.has("ruleId") && !raw.isNull("ruleId")) {
+                            raw.getString("ruleId").takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                        val sha256 = if (raw.has("sha256") && !raw.isNull("sha256")) {
+                            raw.getString("sha256").takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
                         map[key] = LedgerEntry(
                             arrivalTimeMillis = arrival,
                             sizeBytes = size,
-                            lastModifiedMillis = lastMod
+                            lastModifiedMillis = lastMod,
+                            ruleId = ruleId,
+                            sha256 = sha256
                         )
                     }
                     is Number -> {
@@ -167,6 +193,8 @@ class TransferLedger(
                 put("arrivalTimeMillis", entry.arrivalTimeMillis)
                 entry.sizeBytes?.let { put("sizeBytes", it) }
                 entry.lastModifiedMillis?.let { put("lastModifiedMillis", it) }
+                entry.ruleId?.let { put("ruleId", it) }
+                entry.sha256?.let { put("sha256", it) }
             }
             root.put(path, obj)
         }
@@ -182,5 +210,45 @@ class TransferLedger(
     companion object {
         const val DEFAULT_MAX_ENTRIES = 10_000
         private const val MAX_LEDGER_BYTES = 10L * 1024 * 1024
+        private const val HASH_BUFFER_SIZE = 64 * 1024
+
+        fun computeSha256(path: Path): String? {
+            return runCatching {
+                Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(HASH_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        digest.update(buffer, 0, read)
+                    }
+                    toHex(digest.digest())
+                }
+            }.getOrNull()
+        }
+
+        fun computeSha256(channel: SeekableByteChannel): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteBuffer.allocate(HASH_BUFFER_SIZE)
+            while (true) {
+                buffer.clear()
+                val read = channel.read(buffer)
+                if (read <= 0) break
+                buffer.flip()
+                digest.update(buffer)
+            }
+            return toHex(digest.digest())
+        }
+
+        private fun toHex(bytes: ByteArray): String {
+            val chars = CharArray(bytes.size * 2)
+            val hex = "0123456789abcdef"
+            for (i in bytes.indices) {
+                val v = bytes[i].toInt() and 0xFF
+                chars[i * 2] = hex[v ushr 4]
+                chars[i * 2 + 1] = hex[v and 0x0F]
+            }
+            return String(chars)
+        }
     }
 }

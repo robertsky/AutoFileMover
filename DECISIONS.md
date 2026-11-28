@@ -160,6 +160,14 @@ This document records durable architectural, technical, product, and workflow de
 - **Handling**: Existing local settings were read in memory and sent to GitHub CLI on standard input. No secret values were printed, added to command arguments, or written into new files. GitHub readback confirmed names and policy only; secret values cannot be read back.
 - **Verification boundary**: APK signature, certificate match, key access, and remote configuration verified. GitHub workflow execution and production CI signing remain untested because no push, dispatch, or publication is authorized. User must keep a secure independent backup of the permanent key and passwords; backup not independently verified.
 
+### D20. Post-Release-Signing Security Audit Remediations (Updates D13, D16, D18)
+- **Status**: **Implemented (Uncommitted)** (approved by user on 2026-11-29).
+- **Decision**:
+  - **Rule-Scoped Ledger & SHA-256 File Identity (`TransferLedger.kt`, `FileTransferEngine.kt`, `RetentionCleaner.kt`)**: Persist `ruleId` and `sha256` content digest in `LedgerEntry`. In `RetentionCleaner`, require `entry.ruleId == rule.id`, `FileMatcher.matches(file.name, rule.extensions)`, and non-null `ruleId`/`sizeBytes`/`lastModifiedMillis`/`sha256` (untracking incomplete legacy entries while leaving other rules' entries untouched). Verify the SHA-256 content digest through the pinned `SecureDirectoryStream` (`newByteChannel(..., READ, NOFOLLOW_LINKS)`) before unlinking so same-size/preserved-`mtime` file substitutions are rejected.
+  - **Polynomial-Time Cycle Detection (`TransferRule.kt`)**: Replace subset-carrying DFS in `wouldCreateCycle()` with per-extension directory reachability checks, bounding worst-case complexity to `O(K * (V + E))`.
+  - **Pinned CI Release Verification & Wrapper Checksum (`.github/workflows/release.yml`, `gradle-wrapper.properties`, `app/proguard-rules.pro`)**: Assert the expected permanent signing certificate SHA-256 (`15c5555be005dead4585916a4f59e4f831825503ccb601db5b954129a640593c`), APK Signature Scheme v2/v3, package name `com.robertsky.autofilemover`, and absence of `application-debuggable` before publishing GitHub Releases; pin Gradle 8.11.1 `distributionSha256Sum`; strip `android.util.Log.v/d/i` in release ProGuard rules.
+- **Rationale**: Prevents cross-rule premature deletion when multiple rules share a destination directory, prevents deletion of same-size/preserved-`mtime` substituted files, eliminates exponential cycle-check DoS, and hardens CI release verification and build integrity.
+
 ---
 
 ## Proposals & Open Conflicts

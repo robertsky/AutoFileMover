@@ -287,6 +287,9 @@ data class TransferRule(
         /**
          * Returns true if adding/updating [candidate] alongside [existingRules] creates a
          * directed transfer cycle (e.g., A -> B and B -> A) for overlapping file extensions.
+         *
+         * Evaluates reachability independently per extension to guarantee polynomial time
+         * O(K * (V + E)) rather than exponential subset exploration.
          */
         fun wouldCreateCycle(
             candidate: TransferRule,
@@ -299,39 +302,47 @@ data class TransferRule(
             if (startDst == targetSrc) return true
 
             val adjacency = allRules.groupBy { canonicalizePath(it.sourceDir).lowercase() }
+            val candidateExts = candidate.extensions.map { it.lowercase() }.distinct()
+            if (candidateExts.isEmpty()) return false
 
-            // DFS carrying the set of extensions that could still flow from candidate
-            val visited = mutableSetOf<Pair<String, Set<String>>>()
-            val stack = ArrayDeque<Pair<String, Set<String>>>()
-            val initialExts = candidate.extensions.map { it.lowercase() }.toSet()
-            stack.addLast(startDst to initialExts)
+            val extsToCheck = if ("*" in candidateExts) {
+                buildSet {
+                    add("*")
+                    for (rule in allRules) {
+                        for (ext in rule.extensions) {
+                            add(ext.lowercase())
+                        }
+                    }
+                }
+            } else {
+                candidateExts
+            }
 
-            while (stack.isNotEmpty()) {
-                val (currentDir, activeExts) = stack.removeLast()
-                if (activeExts.isEmpty()) continue
-                if (!visited.add(currentDir to activeExts)) continue
+            for (ext in extsToCheck) {
+                val visited = mutableSetOf<String>()
+                val stack = ArrayDeque<String>()
+                stack.addLast(startDst)
 
-                val outgoing = adjacency[currentDir].orEmpty()
-                for (edge in outgoing) {
-                    val overlap = intersectExtensions(activeExts, edge.extensions)
-                    if (overlap.isEmpty()) continue
-                    val nextDir = canonicalizePath(edge.destinationDir).lowercase()
-                    if (nextDir == targetSrc) return true
-                    stack.addLast(nextDir to overlap)
+                while (stack.isNotEmpty()) {
+                    val currentDir = stack.removeLast()
+                    if (!visited.add(currentDir)) continue
+
+                    val outgoing = adjacency[currentDir].orEmpty()
+                    for (edge in outgoing) {
+                        val edgeMatches = edge.extensions.any {
+                            val lower = it.lowercase()
+                            lower == "*" || lower == ext
+                        }
+                        if (!edgeMatches) continue
+                        val nextDir = canonicalizePath(edge.destinationDir).lowercase()
+                        if (nextDir == targetSrc) return true
+                        if (nextDir !in visited) {
+                            stack.addLast(nextDir)
+                        }
+                    }
                 }
             }
             return false
-        }
-
-        private fun intersectExtensions(a: Set<String>, bList: List<String>): Set<String> {
-            val b = bList.map { it.lowercase() }.toSet()
-            if (a.isEmpty() || b.isEmpty()) return emptySet()
-            return when {
-                "*" in a && "*" in b -> setOf("*")
-                "*" in a -> b
-                "*" in b -> a
-                else -> a intersect b
-            }
         }
     }
 }

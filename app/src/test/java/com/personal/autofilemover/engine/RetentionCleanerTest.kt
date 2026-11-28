@@ -40,10 +40,10 @@ class RetentionCleanerTest {
         )
 
         val expiredPdf = File(dstDir, "old.pdf").apply { writeText("old") }
-        ledger.recordTransfer(expiredPdf.absolutePath, baseTime)
+        ledger.recordTransfer(expiredPdf.absolutePath, baseTime, ruleId = rule.id)
 
         val freshPdf = File(dstDir, "fresh.pdf").apply { writeText("fresh") }
-        ledger.recordTransfer(freshPdf.absolutePath, baseTime + oneHour)
+        ledger.recordTransfer(freshPdf.absolutePath, baseTime + oneHour, ruleId = rule.id)
 
         val unrelatedTxt = File(dstDir, "keep.txt").apply {
             writeText("unrelated")
@@ -78,7 +78,7 @@ class RetentionCleanerTest {
         )
 
         val pdf = File(dstDir, "stay.pdf").apply { writeText("stay") }
-        ledger.recordTransfer(pdf.absolutePath, 1_000L)
+        ledger.recordTransfer(pdf.absolutePath, 1_000L, ruleId = rule.id)
 
         assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
         assertTrue(pdf.exists())
@@ -163,7 +163,7 @@ class RetentionCleanerTest {
         )
 
         val pdf = File(dstDir, "report.pdf").apply { writeText("original content") }
-        ledger.recordTransfer(pdf.absolutePath, baseTime)
+        ledger.recordTransfer(pdf.absolutePath, baseTime, ruleId = rule.id)
 
         // Simulate user or another app replacing the file with different content
         pdf.writeText("replaced with much longer important content")
@@ -250,5 +250,106 @@ class RetentionCleanerTest {
         ledgerFile.writeText(legacyJson)
         val tamperedLedger = TransferLedger(ledgerFile, codec = stubCodec)
         assertTrue(tamperedLedger.isCorrupted)
+    }
+
+    @Test
+    fun cleanExpiredFiles_doesNotDeleteFilesMovedByDifferentRuleSharingDestination() {
+        val srcA = tempFolder.newFolder("srcA")
+        val srcB = tempFolder.newFolder("srcB")
+        val sharedDst = tempFolder.newFolder("sharedDst")
+        val ledger = TransferLedger(File(tempFolder.root, "shared_ledger.json"))
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 2 * oneHour })
+
+        val ruleKeepPdfs = TransferRule(
+            id = "rule-keep-pdf",
+            sourceDir = srcA.absolutePath,
+            destinationDir = sharedDst.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = false
+        )
+        val ruleExpireAll = TransferRule(
+            id = "rule-expire-all",
+            sourceDir = srcB.absolutePath,
+            destinationDir = sharedDst.absolutePath,
+            extensions = listOf("*"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        val pdfFromRuleA = File(sharedDst, "invoice.pdf").apply { writeText("keep me") }
+        val jpgFromRuleB = File(sharedDst, "temp.jpg").apply { writeText("delete me") }
+        ledger.recordTransfer(pdfFromRuleA.absolutePath, baseTime, ruleId = ruleKeepPdfs.id)
+        ledger.recordTransfer(jpgFromRuleB.absolutePath, baseTime, ruleId = ruleExpireAll.id)
+
+        val deleted = cleaner.cleanExpiredFiles(listOf(ruleKeepPdfs, ruleExpireAll))
+        assertEquals(1, deleted)
+        assertTrue(pdfFromRuleA.exists())
+        assertTrue(ledger.contains(pdfFromRuleA.absolutePath))
+        assertFalse(jpgFromRuleB.exists())
+        assertFalse(ledger.contains(jpgFromRuleB.absolutePath))
+    }
+
+    @Test
+    fun cleanExpiredFiles_skipsFileReplacedWithSameSizeAndPreservedMtime() {
+        val srcDir = tempFolder.newFolder("src8")
+        val dstDir = tempFolder.newFolder("dst8")
+        val ledger = TransferLedger(File(tempFolder.root, "sha_ledger.json"))
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 5 * oneHour })
+
+        val rule = TransferRule(
+            id = "rule-sha",
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        val pdf = File(dstDir, "same_size.pdf").apply { writeText("AAAA1111") }
+        val originalMtime = pdf.lastModified()
+        ledger.recordTransfer(pdf.absolutePath, baseTime, ruleId = rule.id)
+
+        // Replace with identical length and forged/preserved mtime, but different content
+        pdf.writeText("BBBB2222")
+        assertTrue(pdf.setLastModified(originalMtime))
+        assertEquals(8L, pdf.length())
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(pdf.exists())
+        assertFalse(ledger.contains(pdf.absolutePath))
+    }
+
+    @Test
+    fun cleanExpiredFiles_skipsEntryMissingRuleIdOrSha256() {
+        val srcDir = tempFolder.newFolder("src9")
+        val dstDir = tempFolder.newFolder("dst9")
+        val ledger = TransferLedger(File(tempFolder.root, "unscoped_ledger.json"))
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 5 * oneHour })
+
+        val rule = TransferRule(
+            id = "rule-scoped",
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        val pdf = File(dstDir, "unscoped.pdf").apply { writeText("legacy entry") }
+        // Omit ruleId to simulate pre-D20 ledger entry
+        ledger.recordTransfer(pdf.absolutePath, baseTime, ruleId = null)
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(pdf.exists())
+        assertFalse(ledger.contains(pdf.absolutePath))
     }
 }
