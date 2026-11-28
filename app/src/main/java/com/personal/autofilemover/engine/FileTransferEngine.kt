@@ -10,6 +10,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 
 sealed class TransferResult {
     data class Moved(val source: File, val destination: File) : TransferResult()
@@ -22,6 +23,8 @@ class FileTransferEngine(
     private val logRepository: ActivityLogRepository? = null,
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val ioLock: Any = Any(),
+    private val allowedRoots: List<String> = emptyList(),
+    private val forbiddenPaths: List<String> = emptyList(),
     private val onFileMoved: (source: File, destination: File) -> Unit = { _, _ -> }
 ) {
     fun scanAndTransferAll(
@@ -42,8 +45,11 @@ class FileTransferEngine(
         ignoreDisabled: Boolean = false
     ): Int {
         if (!ignoreDisabled && !rule.enabled) return 0
+        if (!isPathAllowedAtRuntime(rule.sourceDir, "Source folder")) return 0
+        if (!isPathAllowedAtRuntime(rule.destinationDir, "Destination folder")) return 0
+
         val sourceDir = File(rule.sourceDir)
-        if (!sourceDir.exists() || !sourceDir.isDirectory || Files.isSymbolicLink(sourceDir.toPath())) {
+        if (!sourceDir.exists() || !sourceDir.isDirectory || hasUnsafeSymlink(sourceDir)) {
             return 0
         }
 
@@ -70,6 +76,13 @@ class FileTransferEngine(
         if (!ignoreDisabled && !rule.enabled) {
             return TransferResult.Skipped("Rule disabled")
         }
+        if (!isPathAllowedAtRuntime(rule.sourceDir, "Source folder") ||
+            !isPathAllowedAtRuntime(rule.destinationDir, "Destination folder")
+        ) {
+            val msg = "Rule paths failed security validation"
+            logRepository?.append(LogType.ERROR, msg, nowProvider())
+            return TransferResult.Failed(msg)
+        }
         if (Files.isSymbolicLink(sourceFile.toPath())) {
             return TransferResult.Skipped("Symbolic links are not supported")
         }
@@ -81,23 +94,30 @@ class FileTransferEngine(
         }
 
         val expectedSourceDir = File(rule.sourceDir)
-        val canonicalRuleSource = runCatching { expectedSourceDir.canonicalPath }.getOrNull()
-        val canonicalSourceParent = runCatching { sourceFile.parentFile?.canonicalPath }.getOrNull()
-        if (canonicalRuleSource != null && canonicalSourceParent != null &&
-            !canonicalSourceParent.equals(canonicalRuleSource, ignoreCase = true)
-        ) {
-            return TransferResult.Skipped("Source file is outside rule source directory")
-        }
-
-        val destDir = File(rule.destinationDir)
-        if (destDir.exists() && Files.isSymbolicLink(destDir.toPath())) {
-            val msg = "Destination folder cannot be a symbolic link: ${destDir.absolutePath}"
+        if (hasUnsafeSymlink(expectedSourceDir)) {
+            val msg = "Source folder cannot traverse symbolic links: ${expectedSourceDir.absolutePath}"
             logRepository?.append(LogType.ERROR, msg, nowProvider())
             return TransferResult.Failed(msg)
         }
 
-        val canonicalDestDir = runCatching { destDir.canonicalPath }.getOrNull()
-        if (canonicalSourceParent != null && canonicalSourceParent.equals(canonicalDestDir, ignoreCase = true)) {
+        val canonicalRuleSource = TransferRule.canonicalizePathOrNull(expectedSourceDir.path)
+            ?: return TransferResult.Failed("Could not resolve source directory safely")
+        val canonicalSourceParent = sourceFile.parentFile?.let { TransferRule.canonicalizePathOrNull(it.path) }
+            ?: return TransferResult.Failed("Could not resolve source file parent safely")
+        if (!canonicalSourceParent.equals(canonicalRuleSource, ignoreCase = true)) {
+            return TransferResult.Skipped("Source file is outside rule source directory")
+        }
+
+        val destDir = File(rule.destinationDir)
+        if (hasUnsafeSymlink(destDir)) {
+            val msg = "Destination folder cannot traverse symbolic links: ${destDir.absolutePath}"
+            logRepository?.append(LogType.ERROR, msg, nowProvider())
+            return TransferResult.Failed(msg)
+        }
+
+        val canonicalDestDir = TransferRule.canonicalizePathOrNull(destDir.path)
+            ?: return TransferResult.Failed("Could not resolve destination directory safely")
+        if (canonicalSourceParent.equals(canonicalDestDir, ignoreCase = true)) {
             return TransferResult.Skipped("Source and destination are the same folder")
         }
 
@@ -110,7 +130,12 @@ class FileTransferEngine(
         return try {
             val destinationFile = moveWithCollisionRetry(sourceFile, destDir)
             val now = nowProvider()
-            ledger.recordTransfer(destinationFile.absolutePath, now)
+            ledger.recordTransfer(
+                destinationPath = destinationFile.absolutePath,
+                timestampMillis = now,
+                sizeBytes = destinationFile.length(),
+                lastModifiedMillis = destinationFile.lastModified()
+            )
             logRepository?.append(
                 LogType.MOVED,
                 "Moved ${sourceFile.name} -> ${destDir.name}/${destinationFile.name}",
@@ -123,6 +148,32 @@ class FileTransferEngine(
             logRepository?.append(LogType.ERROR, msg, nowProvider())
             TransferResult.Failed(msg, e)
         }
+    }
+
+    private fun isPathAllowedAtRuntime(path: String, label: String): Boolean {
+        if (allowedRoots.isEmpty() && forbiddenPaths.isEmpty()) return true
+        return TransferRule.validateFolderPath(
+            rawPath = path,
+            label = label,
+            allowedRoots = allowedRoots,
+            forbiddenPaths = forbiddenPaths
+        ) == null
+    }
+
+    private fun hasUnsafeSymlink(dir: File): Boolean {
+        val boundary = findBoundaryFor(dir)
+        return TransferRule.hasSymlinkComponent(dir, boundary)
+    }
+
+    private fun findBoundaryFor(dir: File): File? {
+        if (allowedRoots.isEmpty()) return dir.parentFile?.parentFile
+        val canonicalDir = TransferRule.canonicalizePathOrNull(dir.path) ?: return null
+        val matched = allowedRoots.firstOrNull { root ->
+            val canonicalRoot = TransferRule.canonicalizePathOrNull(root) ?: return@firstOrNull false
+            canonicalDir.equals(canonicalRoot, ignoreCase = true) ||
+                canonicalDir.startsWith("$canonicalRoot/", ignoreCase = true)
+        } ?: return null
+        return File(matched)
     }
 
     internal fun resolveUniqueDestination(destDir: File, fileName: String): File {
@@ -173,7 +224,15 @@ class FileTransferEngine(
             // Fall through to explicit copy-verify-move fallback (e.g., cross-filesystem quirks)
         }
 
-        val expectedSize = source.length()
+        val sourceAttrsBefore = Files.readAttributes(
+            source.toPath(),
+            BasicFileAttributes::class.java,
+            LinkOption.NOFOLLOW_LINKS
+        )
+        if (!sourceAttrsBefore.isRegularFile || sourceAttrsBefore.isSymbolicLink) {
+            throw IOException("Refusing to copy non-regular file: ${source.name}")
+        }
+        val expectedSize = sourceAttrsBefore.size()
         val tempDest = File(destination.parentFile, ".afm_tmp_${System.nanoTime()}_${destination.name}")
         var destinationFinalized = false
         try {
@@ -192,12 +251,27 @@ class FileTransferEngine(
                 throw IOException("Copied file size mismatch (expected $expectedSize, got ${tempDest.length()})")
             }
 
+            // Re-verify source did not change or become a symlink during copy (TOCTOU guard)
+            val sourceAttrsAfter = Files.readAttributes(
+                source.toPath(),
+                BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS
+            )
+            if (!sourceAttrsAfter.isRegularFile ||
+                sourceAttrsAfter.isSymbolicLink ||
+                sourceAttrsAfter.size() != sourceAttrsBefore.size() ||
+                sourceAttrsAfter.lastModifiedTime() != sourceAttrsBefore.lastModifiedTime() ||
+                (sourceAttrsBefore.fileKey() != null && sourceAttrsAfter.fileKey() != sourceAttrsBefore.fileKey())
+            ) {
+                throw IOException("Source file changed during transfer: ${source.name}")
+            }
+
             Files.move(tempDest.toPath(), destination.toPath())
             destinationFinalized = true
-            // Record in ledger before deleting source so the destination file is never orphaned
-            ledger.recordTransfer(destination.absolutePath, nowProvider())
 
             if (!source.delete()) {
+                // Roll back copied destination so repeated scans do not create endless duplicates
+                runCatching { Files.deleteIfExists(destination.toPath()) }
                 throw IOException("Copied to destination but failed to delete source ${source.name}")
             }
         } catch (e: Exception) {

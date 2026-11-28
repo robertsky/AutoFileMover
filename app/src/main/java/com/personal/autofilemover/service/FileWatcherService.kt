@@ -144,8 +144,7 @@ class FileWatcherService : Service() {
     }
 
     override fun onDestroy() {
-        periodicCleanupJob?.cancel()
-        watcherManager.stopAll()
+        stopMonitoringInternal()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -165,10 +164,7 @@ class FileWatcherService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, FileWatcherService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            context.stopService(Intent(context, FileWatcherService::class.java))
         }
     }
 }

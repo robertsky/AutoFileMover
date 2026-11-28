@@ -1,6 +1,8 @@
 package com.personal.autofilemover.model
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.UUID
 
 enum class RetentionUnit(val label: String, val millisPerUnit: Long) {
@@ -117,14 +119,40 @@ data class TransferRule(
             "Android/obb"
         )
 
-        fun canonicalizePath(path: String): String {
+        fun canonicalizePathOrNull(path: String): String? {
             return runCatching { File(path).canonicalPath }
-                .getOrDefault(path)
-                .replace('\\', '/')
-                .trimEnd('/')
+                .getOrNull()
+                ?.replace('\\', '/')
+                ?.trimEnd('/')
+        }
+
+        fun canonicalizePath(path: String): String {
+            return canonicalizePathOrNull(path)
+                ?: path.replace('\\', '/').trimEnd('/')
         }
 
         private fun normalizeRaw(path: String): String = path.replace('\\', '/').trimEnd('/')
+
+        /**
+         * Returns true if [target] or any existing ancestor strictly below [boundary]
+         * (or up to filesystem root if [boundary] is null) is a symbolic link.
+         */
+        fun hasSymlinkComponent(target: File, boundary: File? = null): Boolean {
+            val boundaryNormalized = boundary?.let { normalizeRaw(it.absolutePath) }
+            var current: File? = target.absoluteFile
+            while (current != null) {
+                val currentNormalized = normalizeRaw(current.absolutePath)
+                if (boundaryNormalized != null && currentNormalized.equals(boundaryNormalized, ignoreCase = true)) {
+                    break
+                }
+                val path = current.toPath()
+                if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(path)) {
+                    return true
+                }
+                current = current.parentFile
+            }
+            return false
+        }
 
         fun validateFolderPath(
             rawPath: String,
@@ -135,17 +163,23 @@ data class TransferRule(
             if (rawPath.contains('\u0000')) {
                 return "$label contains an invalid character."
             }
-            val segments = rawPath.replace('\\', '/').split('/')
+            val normalizedRaw = normalizeRaw(rawPath)
+            val segments = normalizedRaw.split('/')
             if (segments.any { it == ".." }) {
                 return "$label must not contain parent directory traversal ('..')."
             }
 
-            val canonical = canonicalizePath(rawPath)
-            val normalizedRaw = normalizeRaw(rawPath)
+            // Reject /storage/self alias paths explicitly
+            if (isSameOrChild(normalizedRaw, "/storage/self")) {
+                return "$label cannot use /storage/self alias paths."
+            }
 
-            // Reject explicitly forbidden paths (e.g. app private filesDir)
+            val canonical = canonicalizePathOrNull(rawPath)
+                ?: return "$label could not be resolved safely."
+
+            // Reject explicitly forbidden paths (e.g. app private dataDir / filesDir)
             for (forbidden in forbiddenPaths) {
-                val canonicalForbidden = canonicalizePath(forbidden)
+                val canonicalForbidden = canonicalizePathOrNull(forbidden) ?: continue
                 if (canonicalForbidden.isNotEmpty() && isSameOrChild(canonical, canonicalForbidden)) {
                     return "$label cannot point to a protected app directory."
                 }
@@ -154,28 +188,57 @@ data class TransferRule(
             // Enforce allowed storage roots if provided
             if (allowedRoots.isNotEmpty()) {
                 val matchedRoot = allowedRoots.firstOrNull { root ->
-                    val canonicalRoot = canonicalizePath(root)
-                    val rawRoot = normalizeRaw(root)
-                    isSameOrChild(canonical, canonicalRoot) || isSameOrChild(normalizedRaw, rawRoot)
+                    val canonicalRoot = canonicalizePathOrNull(root) ?: return@firstOrNull false
+                    isSameOrChild(canonical, canonicalRoot)
                 } ?: return "$label must be inside external storage."
 
-                val canonicalRoot = canonicalizePath(matchedRoot)
+                val canonicalRoot = canonicalizePathOrNull(matchedRoot)
+                    ?: return "$label could not be resolved safely."
+                val rawRoot = normalizeRaw(matchedRoot)
+
+                if (hasSymlinkComponent(File(rawPath), File(matchedRoot))) {
+                    return "$label cannot traverse symbolic links."
+                }
+
                 if (canonical.equals(canonicalRoot, ignoreCase = true)) {
                     return "$label cannot be the storage root itself. Choose a specific subfolder."
                 }
 
-                // Also disallow /storage/emulated or /storage/<volume> root directly
-                if (normalizedRaw.equals("/storage/emulated", ignoreCase = true) ||
-                    normalizedRaw.equals("/storage/emulated/0", ignoreCase = true) ||
-                    normalizedRaw.equals("/storage", ignoreCase = true)
-                ) {
-                    return "$label cannot be the storage root itself. Choose a specific subfolder."
+                val relativeFromRoot = canonical.substring(canonicalRoot.length).trimStart('/')
+                val relSegments = relativeFromRoot.split('/').filter { it.isNotEmpty() }
+
+                val volumeRelativePath = if (rawRoot.equals("/storage", ignoreCase = true)) {
+                    when {
+                        relSegments.isEmpty() -> {
+                            return "$label cannot be the storage root itself. Choose a specific subfolder."
+                        }
+                        relSegments[0].equals("self", ignoreCase = true) -> {
+                            return "$label cannot use /storage/self alias paths."
+                        }
+                        relSegments[0].equals("emulated", ignoreCase = true) -> {
+                            if (relSegments.size <= 2) {
+                                return "$label cannot be the storage root itself. Choose a specific subfolder."
+                            }
+                            relSegments.drop(2).joinToString("/")
+                        }
+                        else -> {
+                            // Removable volume: /storage/<volume-id>/<subfolder>...
+                            if (relSegments.size <= 1) {
+                                return "$label cannot be the storage root itself. Choose a specific subfolder."
+                            }
+                            relSegments.drop(1).joinToString("/")
+                        }
+                    }
+                } else {
+                    if (relSegments.isEmpty()) {
+                        return "$label cannot be the storage root itself. Choose a specific subfolder."
+                    }
+                    relativeFromRoot
                 }
 
-                // Disallow protected Android app-data directories
+                // Disallow protected Android app-data directories on primary and removable volumes
                 for (sub in PROTECTED_SUBPATHS) {
-                    val protectedPath = "$canonicalRoot/$sub"
-                    if (isSameOrChild(canonical, protectedPath)) {
+                    if (isSameOrChild(volumeRelativePath, sub)) {
                         return "$label cannot target protected system folder ($sub)."
                     }
                 }

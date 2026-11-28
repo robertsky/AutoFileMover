@@ -33,9 +33,15 @@ class RuleBackupAgent : BackupAgent() {
         super.onRestoreFinished()
         val configFile = File(filesDir, "config.json")
         if (configFile.exists()) {
+            val forbidden = buildList {
+                runCatching { filesDir.canonicalPath }.getOrNull()?.let { add(it) }
+                applicationInfo?.dataDir?.let { dataDir ->
+                    runCatching { File(dataDir).canonicalPath }.getOrNull()?.let { add(it) }
+                }
+            }.distinct()
             val repo = RuleRepository(
                 storageFile = configFile,
-                forbiddenPaths = listOf(filesDir.canonicalPath)
+                forbiddenPaths = forbidden
             )
             val disabled = repo.disableAllForRestore()
             if (disabled.rules.isNotEmpty()) {

@@ -16,6 +16,8 @@ class RuleRepository(
     private val forbiddenPaths: List<String> = emptyList()
 ) {
     private val lock = Any()
+    @Volatile
+    private var primaryFileCorrupted: Boolean = false
     private val _config = MutableStateFlow(loadInternal())
     val config: StateFlow<AppConfig> = _config.asStateFlow()
 
@@ -29,11 +31,19 @@ class RuleRepository(
     }
 
     fun upsertRule(rule: TransferRule): AppConfig = synchronized(lock) {
+        val validationError = rule.validate(allowedRoots = allowedRoots, forbiddenPaths = forbiddenPaths)
+        require(validationError == null) { validationError ?: "Invalid transfer rule." }
+
         val current = _config.value.rules.toMutableList()
+        require(!TransferRule.wouldCreateCycle(rule, current)) {
+            "This rule would create a transfer loop with existing rules."
+        }
+
         val index = current.indexOfFirst { it.id == rule.id }
         if (index >= 0) {
             current[index] = rule
         } else {
+            require(current.size < MAX_RULES) { "Maximum number of rules ($MAX_RULES) reached." }
             current.add(rule)
         }
         val updated = _config.value.copy(rules = current)
@@ -81,44 +91,69 @@ class RuleRepository(
     }
 
     private fun loadInternal(): AppConfig {
-        if (!storageFile.exists()) return AppConfig()
+        val backupFile = File(storageFile.parentFile, "${storageFile.name}.bak")
+        if (storageFile.exists()) {
+            val primary = parseConfigFile(storageFile)
+            if (primary != null) {
+                primaryFileCorrupted = false
+                return primary
+            }
+            primaryFileCorrupted = true
+            // Fall back to last known good backup if primary config is corrupted
+            if (backupFile.exists()) {
+                parseConfigFile(backupFile)?.let { return it }
+            }
+            return AppConfig()
+        }
+        primaryFileCorrupted = false
+        if (backupFile.exists()) {
+            parseConfigFile(backupFile)?.let { return it }
+        }
+        return AppConfig()
+    }
+
+    private fun parseConfigFile(file: File): AppConfig? {
+        if (!file.exists() || file.length() > MAX_CONFIG_BYTES) return null
         return runCatching {
-            val root = JSONObject(storageFile.readText(Charsets.UTF_8))
+            val root = JSONObject(file.readText(Charsets.UTF_8))
             val monitoringEnabled = root.optBoolean("monitoringEnabled", false)
             val rulesJson = root.optJSONArray("rules") ?: JSONArray()
-            val rules = buildList {
-                for (i in 0 until rulesJson.length()) {
-                    val parsed = runCatching {
-                        val obj = rulesJson.getJSONObject(i)
-                        val extArray = obj.optJSONArray("extensions") ?: JSONArray()
-                        val extensions = buildList {
-                            for (j in 0 until extArray.length()) {
-                                val ext = extArray.optString(j).trim()
-                                if (ext.isNotEmpty()) add(ext)
-                            }
+            val rules = mutableListOf<TransferRule>()
+            val count = minOf(rulesJson.length(), MAX_RULES)
+            for (i in 0 until count) {
+                val parsed = runCatching {
+                    val obj = rulesJson.getJSONObject(i)
+                    val extArray = obj.optJSONArray("extensions") ?: JSONArray()
+                    val extensions = buildList {
+                        val extCount = minOf(extArray.length(), MAX_EXTENSIONS_PER_RULE)
+                        for (j in 0 until extCount) {
+                            val ext = extArray.optString(j).trim()
+                            if (ext.isNotEmpty()) add(ext)
                         }
-                        TransferRule(
-                            id = obj.getString("id"),
-                            name = obj.optString("name", ""),
-                            sourceDir = obj.getString("sourceDir"),
-                            destinationDir = obj.getString("destinationDir"),
-                            extensions = extensions,
-                            transferExistingFiles = obj.optBoolean("transferExistingFiles", false),
-                            autoDeleteEnabled = obj.optBoolean("autoDeleteEnabled", false),
-                            retentionValue = obj.optInt("retentionValue", 7),
-                            retentionUnit = RetentionUnit.fromName(obj.optString("retentionUnit", "DAYS")),
-                            enabled = obj.optBoolean("enabled", true),
-                            createdAtMillis = obj.optLong("createdAtMillis", 0L)
-                        )
-                    }.getOrNull() ?: continue
-
-                    if (parsed.validate(allowedRoots = allowedRoots, forbiddenPaths = forbiddenPaths) == null) {
-                        add(parsed)
                     }
+                    TransferRule(
+                        id = obj.getString("id"),
+                        name = obj.optString("name", ""),
+                        sourceDir = obj.getString("sourceDir"),
+                        destinationDir = obj.getString("destinationDir"),
+                        extensions = extensions,
+                        transferExistingFiles = obj.optBoolean("transferExistingFiles", false),
+                        autoDeleteEnabled = obj.optBoolean("autoDeleteEnabled", false),
+                        retentionValue = obj.optInt("retentionValue", 7),
+                        retentionUnit = RetentionUnit.fromName(obj.optString("retentionUnit", "DAYS")),
+                        enabled = obj.optBoolean("enabled", true),
+                        createdAtMillis = obj.optLong("createdAtMillis", 0L)
+                    )
+                }.getOrNull() ?: continue
+
+                if (parsed.validate(allowedRoots = allowedRoots, forbiddenPaths = forbiddenPaths) == null &&
+                    !TransferRule.wouldCreateCycle(parsed, rules)
+                ) {
+                    rules.add(parsed)
                 }
             }
             AppConfig(monitoringEnabled = monitoringEnabled, rules = rules)
-        }.getOrElse { AppConfig() }
+        }.getOrNull()
     }
 
     private fun saveInternal(config: AppConfig) {
@@ -146,7 +181,7 @@ class RuleRepository(
             put("rules", rulesArray)
         }
         val serialized = root.toString(2)
-        if (storageFile.exists()) {
+        if (storageFile.exists() && !primaryFileCorrupted) {
             runCatching {
                 val backupFile = File(storageFile.parentFile, "${storageFile.name}.bak")
                 storageFile.copyTo(backupFile, overwrite = true)
@@ -158,5 +193,12 @@ class RuleRepository(
             storageFile.writeText(serialized, Charsets.UTF_8)
             tmpFile.delete()
         }
+        primaryFileCorrupted = false
+    }
+
+    companion object {
+        private const val MAX_CONFIG_BYTES = 2L * 1024 * 1024
+        private const val MAX_RULES = 200
+        private const val MAX_EXTENSIONS_PER_RULE = 100
     }
 }

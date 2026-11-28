@@ -3,10 +3,16 @@ package com.personal.autofilemover.data
 import org.json.JSONObject
 import java.io.File
 
+data class LedgerEntry(
+    val arrivalTimeMillis: Long,
+    val sizeBytes: Long? = null,
+    val lastModifiedMillis: Long? = null
+)
+
 /**
- * Tracks when transferred files arrived in their destination folder so
- * retention cleanup measures time spent in the destination folder even
- * if the file's original lastModified timestamp is older.
+ * Tracks when transferred files arrived in their destination folder (and their metadata) so
+ * retention cleanup measures time spent in the destination folder and verifies the file has
+ * not been replaced by an unrelated file of the same name.
  */
 class TransferLedger(
     private val storageFile: File,
@@ -17,23 +23,42 @@ class TransferLedger(
     var isCorrupted: Boolean = false
         private set
 
-    private val entries: MutableMap<String, Long> = loadInternal()
+    private val entries: MutableMap<String, LedgerEntry> = loadInternal()
 
-    fun recordTransfer(destinationPath: String, timestampMillis: Long) = synchronized(lock) {
+    fun recordTransfer(
+        destinationPath: String,
+        timestampMillis: Long,
+        sizeBytes: Long? = null,
+        lastModifiedMillis: Long? = null
+    ) = synchronized(lock) {
+        val file = File(destinationPath)
+        val resolvedSize = sizeBytes ?: if (file.exists() && file.isFile) file.length() else null
+        val resolvedModified = lastModifiedMillis ?: if (file.exists() && file.isFile) file.lastModified() else null
+
         val key = normalizePath(destinationPath)
-        entries[key] = timestampMillis
+        entries[key] = LedgerEntry(
+            arrivalTimeMillis = timestampMillis,
+            sizeBytes = resolvedSize,
+            lastModifiedMillis = resolvedModified
+        )
         if (entries.size > maxEntries) {
             pruneMissingLocked()
             while (entries.size > maxEntries) {
-                val oldestKey = entries.entries.minByOrNull { it.value }?.key ?: break
+                val oldestKey = entries.entries.minByOrNull { it.value.arrivalTimeMillis }?.key ?: break
                 entries.remove(oldestKey)
             }
         }
-        saveInternal()
+        if (!isCorrupted) {
+            saveInternal()
+        }
+    }
+
+    fun getEntry(destinationPath: String): LedgerEntry? = synchronized(lock) {
+        entries[normalizePath(destinationPath)]
     }
 
     fun getArrivalTime(destinationPath: String): Long? = synchronized(lock) {
-        entries[normalizePath(destinationPath)]
+        entries[normalizePath(destinationPath)]?.arrivalTimeMillis
     }
 
     fun contains(destinationPath: String): Boolean = synchronized(lock) {
@@ -41,7 +66,7 @@ class TransferLedger(
     }
 
     fun remove(destinationPath: String) = synchronized(lock) {
-        if (entries.remove(normalizePath(destinationPath)) != null) {
+        if (entries.remove(normalizePath(destinationPath)) != null && !isCorrupted) {
             saveInternal()
         }
     }
@@ -49,7 +74,7 @@ class TransferLedger(
     fun size(): Int = synchronized(lock) { entries.size }
 
     fun pruneMissingFiles() = synchronized(lock) {
-        if (pruneMissingLocked()) {
+        if (pruneMissingLocked() && !isCorrupted) {
             saveInternal()
         }
     }
@@ -71,19 +96,44 @@ class TransferLedger(
         return runCatching { File(path).canonicalPath }.getOrDefault(path)
     }
 
-    private fun loadInternal(): MutableMap<String, Long> {
-        val map = mutableMapOf<String, Long>()
+    private fun loadInternal(): MutableMap<String, LedgerEntry> {
+        val map = mutableMapOf<String, LedgerEntry>()
         if (!storageFile.exists()) return map
         val result = runCatching {
             val root = JSONObject(storageFile.readText(Charsets.UTF_8))
             val keys = root.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
-                map[key] = root.getLong(key)
+                val raw = root.get(key)
+                when (raw) {
+                    is JSONObject -> {
+                        val arrival = raw.getLong("arrivalTimeMillis")
+                        val size = if (raw.has("sizeBytes") && !raw.isNull("sizeBytes")) {
+                            raw.getLong("sizeBytes")
+                        } else {
+                            null
+                        }
+                        val lastMod = if (raw.has("lastModifiedMillis") && !raw.isNull("lastModifiedMillis")) {
+                            raw.getLong("lastModifiedMillis")
+                        } else {
+                            null
+                        }
+                        map[key] = LedgerEntry(
+                            arrivalTimeMillis = arrival,
+                            sizeBytes = size,
+                            lastModifiedMillis = lastMod
+                        )
+                    }
+                    is Number -> {
+                        map[key] = LedgerEntry(arrivalTimeMillis = raw.toLong())
+                    }
+                    else -> throw IllegalArgumentException("Invalid ledger entry for key: $key")
+                }
             }
         }
         if (result.isFailure) {
             isCorrupted = true
+            map.clear()
             runCatching {
                 val backup = File(storageFile.parentFile, "${storageFile.name}.corrupt")
                 if (!backup.exists()) {
@@ -97,8 +147,13 @@ class TransferLedger(
     private fun saveInternal() {
         storageFile.parentFile?.mkdirs()
         val root = JSONObject()
-        for ((path, ts) in entries) {
-            root.put(path, ts)
+        for ((path, entry) in entries) {
+            val obj = JSONObject().apply {
+                put("arrivalTimeMillis", entry.arrivalTimeMillis)
+                entry.sizeBytes?.let { put("sizeBytes", it) }
+                entry.lastModifiedMillis?.let { put("lastModifiedMillis", it) }
+            }
+            root.put(path, obj)
         }
         val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
         tmpFile.writeText(root.toString(), Charsets.UTF_8)

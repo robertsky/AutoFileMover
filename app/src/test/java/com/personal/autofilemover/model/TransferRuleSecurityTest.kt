@@ -40,6 +40,30 @@ class TransferRuleSecurityTest {
         assertNotNull(
             validRule.copy(destinationDir = "/storage/emulated/0/Download/../../etc").validate()
         )
+
+        // Removable volume Android/data and Android/obb bypasses
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/1234-5678/Android/data/com.example").validate()
+        )
+        assertNotNull(
+            validRule.copy(destinationDir = "/storage/1234-5678/Android/obb/com.example").validate()
+        )
+
+        // Removable volume root, secondary user root, and /storage/self alias
+        assertNotNull(
+            validRule.copy(sourceDir = "/storage/1234-5678").validate()
+        )
+        assertNotNull(
+            validRule.copy(sourceDir = "/storage/emulated/10").validate()
+        )
+        assertNotNull(
+            validRule.copy(sourceDir = "/storage/self/primary/Download").validate()
+        )
+
+        // Valid removable volume subfolder should still be accepted
+        assertNull(
+            validRule.copy(destinationDir = "/storage/1234-5678/Documents/Archive").validate()
+        )
     }
 
     @Test

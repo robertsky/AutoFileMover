@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <!-- Back up only transfer rules (config.json). Exclude ledger, logs, and temp files. -->
-    <cloud-backup>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="file" path="config.json" />
     </cloud-backup>
     <device-transfer>

@@ -166,7 +166,7 @@ private fun MainScreen(
     var dirCheckTick by remember { mutableIntStateOf(0) }
     var restorePending by remember(refreshTick) { mutableStateOf(app.isRestorePending()) }
     var missingDirPrompt by remember { mutableStateOf<Pair<TransferRule, Boolean>?>(null) }
-    val forbiddenPaths = remember { listOf(app.filesDir.canonicalPath) }
+    val forbiddenPaths = app.forbiddenPaths
 
     val missingDirMap = remember(config.rules, hasAllFilesAccess, refreshTick, dirCheckTick) {
         if (!hasAllFilesAccess) {
@@ -451,7 +451,7 @@ private fun MainScreen(
         RuleEditorDialog(
             initialRule = editingRule,
             existingRules = config.rules,
-            forbiddenPaths = listOf(app.filesDir.canonicalPath),
+            forbiddenPaths = forbiddenPaths,
             onDismiss = { showRuleDialog = false },
             onSave = { rule ->
                 val updated = app.ruleRepository.upsertRule(rule)

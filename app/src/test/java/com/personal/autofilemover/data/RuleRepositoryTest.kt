@@ -117,4 +117,76 @@ class RuleRepositoryTest {
         assertFalse(reloaded.monitoringEnabled)
         assertTrue(reloaded.rules.none { it.enabled })
     }
+
+    @Test
+    fun loadInternal_dropsCyclicRulesAndUpsertRejectsCycles() {
+        val file = File(tempFolder.root, "cyclic_config.json")
+        file.writeText(
+            """
+            {
+              "monitoringEnabled": true,
+              "rules": [
+                {
+                  "id": "r1",
+                  "sourceDir": "/storage/emulated/0/A",
+                  "destinationDir": "/storage/emulated/0/B",
+                  "extensions": ["pdf"]
+                },
+                {
+                  "id": "r2",
+                  "sourceDir": "/storage/emulated/0/B",
+                  "destinationDir": "/storage/emulated/0/A",
+                  "extensions": ["pdf"]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val repo = RuleRepository(file)
+        assertEquals(1, repo.getConfig().rules.size)
+        assertEquals("r1", repo.getConfig().rules.first().id)
+
+        var threw = false
+        try {
+            repo.upsertRule(
+                TransferRule(
+                    id = "r2",
+                    sourceDir = "/storage/emulated/0/B",
+                    destinationDir = "/storage/emulated/0/A",
+                    extensions = listOf("pdf")
+                )
+            )
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun loadInternal_fallsBackToBackupWhenPrimaryConfigCorrupted() {
+        val file = File(tempFolder.root, "fallback_config.json")
+        val repo = RuleRepository(file)
+        val r1 = TransferRule(
+            id = "r1",
+            sourceDir = "/storage/emulated/0/Download",
+            destinationDir = "/storage/emulated/0/Documents/PDFs",
+            extensions = listOf("pdf")
+        )
+        val r2 = TransferRule(
+            id = "r2",
+            sourceDir = "/storage/emulated/0/Pictures",
+            destinationDir = "/storage/emulated/0/Documents/Pics",
+            extensions = listOf("jpg")
+        )
+        repo.upsertRule(r1)
+        repo.upsertRule(r2) // Creates fallback_config.json.bak containing r1
+
+        // Corrupt primary config
+        file.writeText("{corrupted json")
+
+        val recovered = RuleRepository(file)
+        assertEquals(1, recovered.getConfig().rules.size)
+        assertEquals("r1", recovered.getConfig().rules.first().id)
+    }
 }

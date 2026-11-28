@@ -135,5 +135,38 @@ class RetentionCleanerTest {
 
         assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
         assertTrue(pdf.exists())
+
+        // Recording a transfer while corrupted must NOT overwrite the corrupted ledger file
+        ledger.recordTransfer(pdf.absolutePath, 2_000L)
+        assertEquals("{not valid json", ledgerFile.readText())
+    }
+
+    @Test
+    fun cleanExpiredFiles_skipsFileModifiedOrReplacedAfterTransfer() {
+        val srcDir = tempFolder.newFolder("src5")
+        val dstDir = tempFolder.newFolder("dst5")
+        val ledger = TransferLedger(File(tempFolder.root, "ledger5.json"))
+        val baseTime = 2_000_000_000_000L
+        val oneHour = 3_600_000L
+        val cleaner = RetentionCleaner(ledger, nowProvider = { baseTime + 5 * oneHour })
+
+        val rule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = dstDir.absolutePath,
+            extensions = listOf("pdf"),
+            autoDeleteEnabled = true,
+            retentionValue = 1,
+            retentionUnit = RetentionUnit.HOURS
+        )
+
+        val pdf = File(dstDir, "report.pdf").apply { writeText("original content") }
+        ledger.recordTransfer(pdf.absolutePath, baseTime)
+
+        // Simulate user or another app replacing the file with different content
+        pdf.writeText("replaced with much longer important content")
+
+        assertEquals(0, cleaner.cleanExpiredFiles(listOf(rule)))
+        assertTrue(pdf.exists())
+        assertFalse(ledger.contains(pdf.absolutePath))
     }
 }

@@ -42,6 +42,9 @@ object SafPathResolver {
 
         val volume = decoded.substring(0, colonIdx)
         if (!VALID_VOLUME_REGEX.matches(volume)) return null
+        if (volume.equals("emulated", ignoreCase = true) || volume.equals("self", ignoreCase = true)) {
+            return null
+        }
 
         val rawRelative = decoded.substring(colonIdx + 1)
         val safeRelative = sanitizeRelativePath(rawRelative) ?: return null

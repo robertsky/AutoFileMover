@@ -129,4 +129,28 @@ class FileTransferEngineTest {
         assertTrue(outsideFile.exists())
         assertFalse(File(dstDir, "secret.pdf").exists())
     }
+
+    @Test
+    fun transferFile_enforcesRuntimeAllowedRoots() {
+        val allowedRoot = tempFolder.newFolder("allowed_storage")
+        val srcDir = File(allowedRoot, "Download").apply { mkdirs() }
+        val outsideDst = tempFolder.newFolder("outside_dest")
+        val ledger = TransferLedger(File(tempFolder.root, "ledger5.json"))
+        val engine = FileTransferEngine(
+            ledger = ledger,
+            allowedRoots = listOf(allowedRoot.absolutePath)
+        )
+
+        val unsafeRule = TransferRule(
+            sourceDir = srcDir.absolutePath,
+            destinationDir = outsideDst.absolutePath,
+            extensions = listOf("pdf")
+        )
+        val pdf = File(srcDir, "invoice.pdf").apply { writeText("data") }
+
+        val result = engine.transferFile(pdf, unsafeRule)
+        assertTrue(result is TransferResult.Failed)
+        assertTrue(pdf.exists())
+        assertFalse(File(outsideDst, "invoice.pdf").exists())
+    }
 }

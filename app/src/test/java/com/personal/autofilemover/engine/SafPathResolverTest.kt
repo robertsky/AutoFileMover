@@ -65,5 +65,15 @@ class SafPathResolverTest {
                 "content://com.android.externalstorage.documents/tree/primary%3A%ZZ"
             )
         )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/emulated%3A0%2FDownload"
+            )
+        )
+        assertNull(
+            SafPathResolver.resolveTreeUriString(
+                "content://com.android.externalstorage.documents/tree/self%3Aprimary%2FDownload"
+            )
+        )
     }
 }

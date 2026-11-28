@@ -10,6 +10,7 @@ import com.personal.autofilemover.data.RuleRepository
 import com.personal.autofilemover.data.TransferLedger
 import com.personal.autofilemover.engine.FileTransferEngine
 import com.personal.autofilemover.engine.RetentionCleaner
+import com.personal.autofilemover.model.TransferRule
 import java.io.File
 
 class AutoFileMoverApp : Application() {
@@ -23,14 +24,24 @@ class AutoFileMoverApp : Application() {
         private set
     lateinit var retentionCleaner: RetentionCleaner
         private set
+    lateinit var forbiddenPaths: List<String>
+        private set
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
 
+        forbiddenPaths = buildList {
+            runCatching { filesDir.canonicalPath }.getOrNull()?.let { add(it) }
+            applicationInfo?.dataDir?.let { dataDir ->
+                runCatching { File(dataDir).canonicalPath }.getOrNull()?.let { add(it) }
+            }
+        }.distinct()
+
         ruleRepository = RuleRepository(
             storageFile = File(filesDir, "config.json"),
-            forbiddenPaths = listOf(filesDir.canonicalPath)
+            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
+            forbiddenPaths = forbiddenPaths
         )
         transferLedger = TransferLedger(File(filesDir, "transfer_ledger.json"))
         activityLogRepository = ActivityLogRepository(File(filesDir, "activity_log.json"))
@@ -41,6 +52,8 @@ class AutoFileMoverApp : Application() {
             ledger = transferLedger,
             logRepository = activityLogRepository,
             ioLock = sharedFileLock,
+            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
+            forbiddenPaths = forbiddenPaths,
             onFileMoved = { source, destination ->
                 MediaScannerConnection.scanFile(
                     this,
@@ -55,6 +68,8 @@ class AutoFileMoverApp : Application() {
             ledger = transferLedger,
             logRepository = activityLogRepository,
             ioLock = sharedFileLock,
+            allowedRoots = TransferRule.DEFAULT_ALLOWED_ROOTS,
+            forbiddenPaths = forbiddenPaths,
             onFileDeleted = { deletedFile ->
                 MediaScannerConnection.scanFile(
                     this,
