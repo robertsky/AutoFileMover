@@ -1,0 +1,732 @@
+package com.personal.autofilemover.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.personal.autofilemover.AutoFileMoverApp
+import com.personal.autofilemover.engine.FileMatcher
+import com.personal.autofilemover.engine.SafPathResolver
+import com.personal.autofilemover.model.ActivityLogEntry
+import com.personal.autofilemover.model.LogType
+import com.personal.autofilemover.model.RetentionUnit
+import com.personal.autofilemover.model.TransferRule
+import com.personal.autofilemover.service.FileWatcherService
+import com.personal.autofilemover.worker.MaintenanceWorker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    private val permissionRefreshTick = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val app = application as AutoFileMoverApp
+
+        setContent {
+            MaterialTheme {
+                val refreshTick by permissionRefreshTick
+                MainScreen(
+                    app = app,
+                    refreshTick = refreshTick,
+                    onRequestAllFilesAccess = { openAllFilesAccessSettings() },
+                    onRequestBatteryExemption = { openBatteryOptimizationSettings() },
+                    isIgnoringBatteryOptimizations = { isBatteryOptimizationIgnored() }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        permissionRefreshTick.intValue++
+    }
+
+    private fun openAllFilesAccessSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        runCatching { startActivity(intent) }.onFailure {
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName")
+        )
+        runCatching { startActivity(intent) }.onFailure {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    private fun isBatteryOptimizationIgnored(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        return pm?.isIgnoringBatteryOptimizations(packageName) == true
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainScreen(
+    app: AutoFileMoverApp,
+    refreshTick: Int,
+    onRequestAllFilesAccess: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    isIgnoringBatteryOptimizations: () -> Boolean
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val config by app.ruleRepository.config.collectAsState()
+    val logs by app.activityLogRepository.entries.collectAsState()
+
+    val hasAllFilesAccess = remember(refreshTick) { Environment.isExternalStorageManager() }
+    val hasNotificationPermission = remember(refreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+    val batteryIgnored = remember(refreshTick) { isIgnoringBatteryOptimizations() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // onResume / state check handles UI refresh
+    }
+
+    var editingRule by remember { mutableStateOf<TransferRule?>(null) }
+    var showRuleDialog by remember { mutableStateOf(false) }
+
+    fun syncService(monitoringEnabled: Boolean) {
+        if (monitoringEnabled && Environment.isExternalStorageManager()) {
+            FileWatcherService.startOrReload(context)
+        } else {
+            FileWatcherService.stop(context)
+            MaintenanceWorker.cancel(context)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("AutoFileMover") },
+                actions = {
+                    TextButton(
+                        enabled = hasAllFilesAccess && config.rules.isNotEmpty(),
+                        onClick = {
+                            scope.launch {
+                                val moved = withContext(Dispatchers.IO) {
+                                    app.transferEngine.scanAndTransferAll(config.rules)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    "Scan complete: $moved file(s) moved",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Text("Scan")
+                    }
+                    TextButton(
+                        enabled = hasAllFilesAccess && config.rules.isNotEmpty(),
+                        onClick = {
+                            scope.launch {
+                                val deleted = withContext(Dispatchers.IO) {
+                                    app.retentionCleaner.cleanExpiredFiles(config.rules)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    "Cleanup complete: $deleted file(s) deleted",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Text("Clean")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    editingRule = null
+                    showRuleDialog = true
+                }
+            ) {
+                Text("+", style = MaterialTheme.typography.headlineSmall)
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!hasAllFilesAccess || !hasNotificationPermission || !batteryIgnored) {
+                item {
+                    PermissionsCard(
+                        hasAllFilesAccess = hasAllFilesAccess,
+                        hasNotificationPermission = hasNotificationPermission,
+                        batteryIgnored = batteryIgnored,
+                        onGrantAllFiles = onRequestAllFilesAccess,
+                        onGrantNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                        onIgnoreBattery = onRequestBatteryExemption
+                    )
+                }
+            }
+
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Background Monitoring",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val enabledCount = config.rules.count { it.enabled }
+                            val subtitle = when {
+                                !hasAllFilesAccess -> "Grant All Files Access first"
+                                config.monitoringEnabled -> "Active • $enabledCount enabled rule(s)"
+                                else -> "Paused"
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = config.monitoringEnabled,
+                            enabled = hasAllFilesAccess,
+                            onCheckedChange = { enabled ->
+                                app.ruleRepository.setMonitoringEnabled(enabled)
+                                syncService(enabled)
+                            }
+                        )
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "Transfer Rules (${config.rules.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (config.rules.isEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Text(
+                            text = "No rules yet. Tap + to specify a source folder, file types, destination folder, and optional auto-delete retention.",
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            } else {
+                items(config.rules, key = { it.id }) { rule ->
+                    RuleCard(
+                        rule = rule,
+                        onToggle = { enabled ->
+                            val updated = app.ruleRepository.toggleRuleEnabled(rule.id, enabled)
+                            if (updated.monitoringEnabled) syncService(true)
+                        },
+                        onEdit = {
+                            editingRule = rule
+                            showRuleDialog = true
+                        },
+                        onDelete = {
+                            val updated = app.ruleRepository.deleteRule(rule.id)
+                            if (updated.monitoringEnabled) syncService(true)
+                        }
+                    )
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent Activity",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (logs.isNotEmpty()) {
+                        TextButton(onClick = { app.activityLogRepository.clear() }) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            }
+
+            if (logs.isEmpty()) {
+                item {
+                    Text(
+                        text = "No activity recorded yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 80.dp)
+                    )
+                }
+            } else {
+                items(logs.take(25)) { entry ->
+                    ActivityLogRow(entry)
+                }
+                item {
+                    Spacer(modifier = Modifier.height(80.dp))
+                }
+            }
+        }
+    }
+
+    if (showRuleDialog) {
+        RuleEditorDialog(
+            initialRule = editingRule,
+            onDismiss = { showRuleDialog = false },
+            onSave = { rule ->
+                val updated = app.ruleRepository.upsertRule(rule)
+                if (updated.monitoringEnabled) {
+                    syncService(true)
+                }
+                showRuleDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun PermissionsCard(
+    hasAllFilesAccess: Boolean,
+    hasNotificationPermission: Boolean,
+    batteryIgnored: Boolean,
+    onGrantAllFiles: () -> Unit,
+    onGrantNotifications: () -> Unit,
+    onIgnoreBattery: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Setup Required",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (!hasAllFilesAccess) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "All Files Access (required to watch & move files)",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(onClick = onGrantAllFiles) { Text("Grant") }
+                }
+            }
+            if (!hasNotificationPermission) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Notifications (shows active monitoring status)",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(onClick = onGrantNotifications) { Text("Allow") }
+                }
+            }
+            if (!batteryIgnored) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Unrestricted Battery (recommended so Pixel keeps watching)",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(onClick = onIgnoreBattery) { Text("Allow") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleCard(
+    rule: TransferRule,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = rule.displayTitle(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = rule.enabled,
+                    onCheckedChange = onToggle
+                )
+            }
+
+            val extDisplay = rule.extensions.joinToString(", ") {
+                if (it == "*") "All files (*)" else ".$it"
+            }
+            Text("Types: $extDisplay", style = MaterialTheme.typography.bodySmall)
+            Text("From: ${rule.sourceDir}", style = MaterialTheme.typography.bodySmall)
+            Text("To: ${rule.destinationDir}", style = MaterialTheme.typography.bodySmall)
+
+            val retentionText = if (rule.autoDeleteEnabled) {
+                "Auto-delete in destination: After ${rule.retentionValue} ${rule.retentionUnit.label.lowercase()}"
+            } else {
+                "Auto-delete in destination: Off"
+            }
+            Text(
+                text = retentionText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onEdit) { Text("Edit") }
+                TextButton(onClick = onDelete) { Text("Delete") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityLogRow(entry: ActivityLogEntry) {
+    val formatter = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
+    val timeText = formatter.format(Date(entry.timestampMillis))
+    val tag = when (entry.type) {
+        LogType.MOVED -> "[MOVED]"
+        LogType.DELETED -> "[DELETED]"
+        LogType.ERROR -> "[ERROR]"
+        LogType.INFO -> "[INFO]"
+    }
+    Text(
+        text = "$timeText $tag ${entry.message}",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (entry.type == LogType.ERROR) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    )
+}
+
+@Composable
+private fun RuleEditorDialog(
+    initialRule: TransferRule?,
+    onDismiss: () -> Unit,
+    onSave: (TransferRule) -> Unit
+) {
+    val primaryRoot = remember { Environment.getExternalStorageDirectory().absolutePath }
+
+    var name by remember { mutableStateOf(initialRule?.name ?: "") }
+    var sourceDir by remember { mutableStateOf(initialRule?.sourceDir ?: "$primaryRoot/Download") }
+    var destDir by remember { mutableStateOf(initialRule?.destinationDir ?: "$primaryRoot/Documents") }
+    var extensionsRaw by remember {
+        mutableStateOf(initialRule?.extensions?.joinToString(", ") ?: "pdf")
+    }
+    var autoDeleteEnabled by remember { mutableStateOf(initialRule?.autoDeleteEnabled ?: false) }
+    var retentionValueText by remember {
+        mutableStateOf((initialRule?.retentionValue ?: 7).toString())
+    }
+    var retentionUnit by remember { mutableStateOf(initialRule?.retentionUnit ?: RetentionUnit.DAYS) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val sourcePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val resolved = SafPathResolver.resolveTreeUriString(uri.toString(), primaryRoot)
+            if (resolved != null) {
+                sourceDir = resolved
+                errorMessage = null
+            } else {
+                errorMessage = "Could not resolve picked folder path. Please enter path manually."
+            }
+        }
+    }
+
+    val destPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val resolved = SafPathResolver.resolveTreeUriString(uri.toString(), primaryRoot)
+            if (resolved != null) {
+                destDir = resolved
+                errorMessage = null
+            } else {
+                errorMessage = "Could not resolve picked folder path. Please enter path manually."
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initialRule == null) "New Transfer Rule" else "Edit Transfer Rule") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Rule Name (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = sourceDir,
+                        onValueChange = { sourceDir = it },
+                        label = { Text("Source (Target) Folder") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    OutlinedButton(onClick = { sourcePicker.launch(null) }) {
+                        Text("Pick")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = destDir,
+                        onValueChange = { destDir = it },
+                        label = { Text("Destination Folder") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    OutlinedButton(onClick = { destPicker.launch(null) }) {
+                        Text("Pick")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = extensionsRaw,
+                    onValueChange = { extensionsRaw = it },
+                    label = { Text("File Types (e.g. pdf, jpg, png or *)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Auto-delete in destination",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Switch(
+                        checked = autoDeleteEnabled,
+                        onCheckedChange = { autoDeleteEnabled = it }
+                    )
+                }
+
+                if (autoDeleteEnabled) {
+                    OutlinedTextField(
+                        value = retentionValueText,
+                        onValueChange = { input ->
+                            retentionValueText = input.filter { it.isDigit() }
+                        },
+                        label = { Text("Delete after") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RetentionUnit.entries.forEach { unit ->
+                            FilterChip(
+                                selected = retentionUnit == unit,
+                                onClick = { retentionUnit = unit },
+                                label = { Text(unit.label) }
+                            )
+                        }
+                    }
+                }
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsedExtensions = FileMatcher.parseExtensions(extensionsRaw)
+                    val retentionValue = retentionValueText.toIntOrNull() ?: 0
+                    val candidate = TransferRule(
+                        id = initialRule?.id ?: java.util.UUID.randomUUID().toString(),
+                        name = name.trim(),
+                        sourceDir = sourceDir.trim(),
+                        destinationDir = destDir.trim(),
+                        extensions = parsedExtensions,
+                        autoDeleteEnabled = autoDeleteEnabled,
+                        retentionValue = if (autoDeleteEnabled) retentionValue else (initialRule?.retentionValue ?: 7),
+                        retentionUnit = retentionUnit,
+                        enabled = initialRule?.enabled ?: true
+                    )
+                    val validationError = candidate.validate()
+                    if (validationError != null) {
+                        errorMessage = validationError
+                    } else {
+                        onSave(candidate)
+                    }
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
