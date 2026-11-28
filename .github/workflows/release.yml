@@ -35,7 +35,11 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Run unit tests
         run: bash ./gradlew testDebugUnitTest --no-daemon
