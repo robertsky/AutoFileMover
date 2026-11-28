@@ -1,5 +1,6 @@
 *.iml
 .gradle
+.kotlin/
 /local.properties
 /.idea
 .DS_Store
@@ -12,3 +13,5 @@
 *.aab
 *.keystore
 *.jks
+*.p12
+*.pfx

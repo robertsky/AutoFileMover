@@ -1,83 +1,44 @@
-# Handoff Snapshot — AutoFileMover
+# Handoff Snapshot - AutoFileMover
 
-- **Status**: `complete`
-- **Coordination**: No active agent editing after this checkpoint (single-editor workspace note, not an enforced lock).
-- **Last Updated**: 2026-11-28
-- **Quota / Credits**: unknown (not exposed)
+- **Status**: `ready-for-handoff` (P1 implementation verified; production signing setup pending).
+- **Coordination**: No agent editing after this checkpoint. No pending processes launched by this session.
+- **Updated**: 2026-11-28.
+- **Quota / Credits**: Unknown; earlier checkpoint recorded user-reported 17% allowance, not independently visible now.
 
-## Git & Workspace State
-- **Branch**: `master`
-- **Last Verified Code Commit**: `b5d3e93` — *Harden local storage integrity, path boundaries, TOCTOU guards, backup rules, and UI security* (followed by the docs commit adding `AGENTS.md` and aligning `HANDOFF.md` / `DECISIONS.md`)
-- **Modified (uncommitted)**:
-  - `app/build.gradle.kts` (`compileSdk = 36`, `targetSdk = 36`, `applicationId = "com.robertsky.autofilemover"`)
-  - `build.gradle.kts` (AGP `8.7.3` -> `8.9.1`)
-  - `gradle/wrapper/gradle-wrapper.properties` (Gradle `8.9` -> `8.11.1`)
-  - `app/src/main/java/com/personal/autofilemover/ui/MainActivity.kt` (added `enableEdgeToEdge()`)
-  - `app/src/main/java/com/personal/autofilemover/receiver/BootReceiver.kt` (schedule `MaintenanceWorker` first; catch `ForegroundServiceStartNotAllowedException` and log error)
-  - `app/src/main/java/com/personal/autofilemover/AutoFileMoverApp.kt` (enforce `requireIntegrityMac` via `hasExistingKey()`; call `sealLegacyMigration()`)
-  - `app/src/main/java/com/personal/autofilemover/backup/RuleBackupAgent.kt` (explicit `requireIntegrityMac = false` during restore)
-  - `app/src/main/java/com/personal/autofilemover/data/SecureStorageCodec.kt` (one-time legacy migration gated on KeyStore key absence + `sealLegacyMigration()`, `needsReencode()`, `KeyStoreHmacIntegrity.hasExistingKey()`)
-  - `app/src/main/java/com/personal/autofilemover/data/RuleRepository.kt` (mandatory `.mac` verification, pre-write MAC computation, no swallowed MAC write errors)
-  - `app/src/main/java/com/personal/autofilemover/data/TransferLedger.kt` & `ActivityLogRepository.kt` (immediate re-encode on legacy plaintext load)
-  - `app/src/main/java/com/personal/autofilemover/engine/RetentionCleaner.kt` (pinned-FD `SecureDirectoryStream` attribute check before `deleteFile`)
-  - `app/src/main/java/com/personal/autofilemover/service/FolderWatcherManager.kt` & `FileWatcherService.kt` (path boundary + ancestor symlink validation before `FileObserver`)
-  - `app/src/test/java/com/personal/autofilemover/data/RuleRepositoryTest.kt` & `engine/RetentionCleanerTest.kt` (5 new security regression tests)
-  - `DECISIONS.md` (added D15, D16)
-- **Untracked**:
-  - `LICENSE`
-  - `README.md`
-  - `app/src/test/java/com/personal/autofilemover/service/FolderWatcherManagerTest.kt`
+## Goal, Approval & Acceptance
+User explicitly approved implementing P1 release signing and a tag-triggered GitHub Actions workflow. Acceptance for implementation: unsigned contributor builds remain possible; complete signing settings produce a verified signed release; missing mandatory/partial settings fail; workflow is tag-only, requires secrets, verifies APK, publishes APK/checksum, and cleans temporary key material. These local checks passed. Remote GitHub execution and permanent-key provisioning are separate pending setup; no tag or release was published.
 
-## Goal
-Verify and complete the Android 16 (API 36) target SDK upgrade for **AutoFileMover** (building on the committed OWASP MASVS v2.1.0 security baseline at `b5d3e93`) and produce a verified sideloadable debug APK.
+## Git & Changed Files
+- Verified project `D:/git/helper-andriod`, branch `master`, baseline before this delivery commit `7151f07b3b950b30663fdd318309305fe33cd0da`.
+- API 36 is already committed at `90fdb35`, applicationId at `ae22c9b`, D16 security at `fb5c21c`; README/LICENSE at `bae1bac`, device verification record at `99937b5`.
+- User confirmed repository plugins moved to global storage and approved removals: committed 529 deletions at `7151f07`. Global contents were not independently inspected. Do not restore repository copies.
+- Release-signing delivery includes: `.gitignore`, `app/build.gradle.kts`, `README.md`, `DECISIONS.md`, `HANDOFF.md`. New file: `.github/workflows/release.yml`.
+- User explicitly approved committing the implementation and updated docs. This snapshot accompanies that delivery commit. Prior record-only edits are preserved. Do not push. No permanent key, remote secrets, tag, or release created. Inspect the delivery result with git log -1 --oneline and git status --short.
 
-## Acceptance Criteria
-1. Unit test suite passes on the current working tree (`./gradlew.bat testDebugUnitTest --no-daemon`).
-2. Debug APK builds cleanly on the current working tree (`./gradlew.bat assembleDebug --no-daemon` -> `app/build/outputs/apk/debug/app-debug.apk`).
-3. On-device smoke testing on Pixel 4a, Pixel 7a, and/or Pixel 11 Pro confirms instant file transfer, ledger-tracked auto-deletion, and reboot persistence.
+## Implementation & Decisions
+- D18 (formerly P1) records approval and rationale; P2 recursive watching stays unapproved.
+- Signing reads RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD first, then release.storeFile / release.storePassword / release.keyAlias / release.keyPassword from gitignored local.properties. Relative paths resolve from repo root.
+- All settings absent: unsigned release; partial settings: fail; REQUIRE_RELEASE_SIGNING=true requires complete settings. Debug retains debug signing. Release shrinking remains enabled.
+- Workflow: only pushed v* tags; release environment; pinned checkout and Java actions; Java 17 / SDK 36; tests before decoding key; mandatory signed build; signature and exact tag/versionName check; APK and SHA256SUMS.txt publication; always-cleanup. Uses bash gradlew because wrapper lacks executable bit.
+- README documents permanent-key creation outside repo, secure backup, local settings, environment secrets and version/tag release procedure. Ignore rules cover .kotlin sessions and PKCS12 key extensions.
 
-## User Constraints
-- Personal sideloading only on non-rooted Pixel 4a / 7a / 11 Pro (`minSdk = 30`, `targetSdk = 36`).
-- CLI builds without Android Studio: use `gradlew.bat` with JDK 18 set in `JAVA_HOME` (PATH default may be JDK 11) and Android SDK configured in `local.properties` (`sdk.dir`, typically `%LOCALAPPDATA%\Android\Sdk`).
-- Preserve all uncommitted and untracked work; do not reset, clean, stash, commit, push, deploy, or publish without explicit user approval.
+## Verification (Current Implementation)
+### Passed
+- Pre-commit review: six delivery files scanned for high-confidence credential/private-key patterns, zero matches. Password examples are placeholders; GitHub workflow values reference secrets. No dedicated secret scanner was installed. Disposable test key remains absent.
+- git diff --check: passed for final tracked changes; Git status contains only the five modified files and new workflow listed above.
+- JDK 18: `.\gradlew.bat testDebugUnitTest assembleRelease --no-daemon`: BUILD SUCCESSFUL, including release lint/R8. Unit task reused up-to-date results; JUnit XML inspection: 32 tests, seven suites, zero failures/errors.
+- `python app/build/verify_release_signing.py`: expected rejection for absent mandatory settings and partial settings; signed assembleRelease with disposable PKCS12 key; apksigner verify --verbose --print-certs passed; APK certificate SHA-256 matched exported test certificate; test key deleted in finally; unsigned release restored successfully. Logs: `app/build/signing-verification/*.log`. Test APK is explicitly named `test-signed.apk` there; not a production release.
+- `python app/build/check_release_workflow.py`: YAML parsing, tag-only trigger, environment/permissions, full action commit pins, Bash syntax, absent and malformed secret failure, dummy base64 decoding, and cleanup all passed.
+- Verification scripts/logs are local ignored build artifacts. No production key or credentials used in them.
+- Prior API36/D16 device checkpoint records Pixel 11 Pro service, transfer, encryption/MAC, secure UI, tracked-only retention and user-confirmed reboot persistence. Not rerun this turn.
 
-## Relevant Decisions
-See `DECISIONS.md` (D1–D15), especially:
-- **D1**: `minSdk = 30`, `compileSdk = 36`, `targetSdk = 36` (API 36 edits currently uncommitted in working tree).
-- **D9–D13**: Path/symlink/TOCTOU hardening, KeyStore AES-256-GCM encrypted ledger/log, KeyStore HMAC-SHA256 config sidecars, encrypted backup rules, `FLAG_SECURE` (committed at `b5d3e93`).
-- **D14**: Adopted `AGENTS.md` workflow and canonical `HANDOFF.md` / `DECISIONS.md` filenames.
-- **D15**: Updated `applicationId` to `com.robertsky.autofilemover` (keeping `namespace` at `com.personal.autofilemover`).
-- Proposals P1 (release signing keystore) and P2 (recursive subfolder watching) are **not approved**.
-
-## Verification Evidence
-### Passed (Current Working Tree)
-- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat testDebugUnitTest --no-daemon --offline`: **32 / 32 passed** (0 failed, 0 errors, 0 skipped) across `RuleRepositoryTest` (9), `FileMatcherTest` (3), `FileTransferEngineTest` (5), `RetentionCleanerTest` (8), `SafPathResolverTest` (3), `TransferRuleSecurityTest` (3), `FolderWatcherManagerTest` (1).
-- `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-18.0.1.1'; .\gradlew.bat assembleDebug --no-daemon --offline`: **BUILD SUCCESSFUL** -> `app/build/outputs/apk/debug/app-debug.apk` (23,679,409 bytes, built 2026-11-28).
-- **On-device smoke test on Pixel 11 Pro (Android 17 / API 37)** via Wi-Fi ADB (host/port stored in gitignored `local.properties` as `adb.wifi.host` / `adb.wifi.port`):
-  - Installed `app-debug.apk` (`com.robertsky.autofilemover`), granted `MANAGE_EXTERNAL_STORAGE` & `POST_NOTIFICATIONS`, cold-launched `MainActivity` cleanly (no `AndroidRuntime` errors).
-  - Verified `FileWatcherService` foreground service (`isForeground=true`, `types=0x40000000` / `specialUse`).
-  - Verified instant `FileObserver` transfer of a `.pdf` file from `_afm_smoke_src` to `_afm_smoke_dst`.
-  - Verified `transfer_ledger.json` and `activity_log.json` written with `AFM1` KeyStore AES-256-GCM header, `config.json.mac` / `config.json.bak.mac` (32-byte HMAC-SHA256) minted, and `FLAG_SECURE` active on `MainActivity`.
-  - Verified ledger-tracked auto-deletion removed expired `instant_smoke.pdf` while preserving untracked `untracked_keep.pdf`; cleaned up temporary smoke folders and config afterward.
-  - **User-verified**: Reboot persistence (`BOOT_COMPLETED`) confirmed on Pixel 11 Pro after device restart.
-  - **Checkpoint covered**: current working tree on `master` (HEAD `138bb5e` + API 36 / D15 / D16 edits).
-
-### Failed
-- None recorded.
-
-### Not Run (Current Working Tree)
-- Optional secondary-device checks on Pixel 4a / Pixel 7a.
-
-## Pending Processes & Incomplete / Unverified Items
-- **Running processes**: None.
-- **Unverified items**: None for current acceptance criteria (optional Pixel 4a / 7a sideload checks remain user-optional).
+### Failed Then Resolved / Not Run
+- Initial offline release build lacked lint-gradle:31.9.1; retry with dependency access passed. Restricted Gradle/Bash process access was resolved through tool approval.
+- Missing-secret fixture exposed Bash nounset preceding the intended message; fixed indirect expansion with a default and reran successfully.
+- GitHub-hosted execution, production-key signing, publishing, and optional Pixel 4a/7a checks not run. No production secrets configured or inspected.
 
 ## Next Concrete Action
-Review uncommitted changes (`git status` / `git diff`) and commit when ready (no commit/push performed without explicit user approval).
-If deploying via USB after a passing build:
-```powershell
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+The user approved committing the verified implementation and docs and explicitly prohibited pushing. Before the first actual release, user must create/back up a permanent key and configure the GitHub release environment (v* tag restriction) plus RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Follow README; do not push a release tag without authorization.
 
 ## Resume Prompt
-> Read `AGENTS.md`, `HANDOFF.md`, and `DECISIONS.md`, confirm Git state, then run `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` with JDK 18 to verify the uncommitted Android 16 (API 36) upgrade and update `HANDOFF.md` with the results.
+> Read AGENTS.md, HANDOFF.md and DECISIONS.md, confirm Git, then continue production signing setup if requested. Release-signing implementation and docs are the approved delivery commit; do not push. Permanent signing identity and GitHub environment secrets still need setup; nothing has been published.

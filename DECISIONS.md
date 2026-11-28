@@ -15,7 +15,7 @@ This document records durable architectural, technical, product, and workflow de
 ## Approved & Implemented Decisions
 
 ### D1. Target & Minimum SDK Versions
-- **Status**: `minSdk = 30` **Approved & Committed**; API 36 upgrade **Implemented (Uncommitted — pending build/test verification)**.
+- **Status**: `minSdk = 30` **Approved & Committed**; API 36 upgrade **Approved & Committed** (`90fdb35`); prior verification recorded in `HANDOFF.md`.
 - **Decision**: `minSdk = 30` (Android 11), `compileSdk = 36` (Android 16), `targetSdk = 36`.
 - **Rationale**:
   - Target devices are Google Pixel 4a (final official OS: Android 13 / API 33), Pixel 7a, and Pixel 11 Pro (latest Android versions).
@@ -128,12 +128,12 @@ This document records durable architectural, technical, product, and workflow de
 - **Rationale**: Ensures every agent session follows consistent resume, verification, recoverability, and handoff rules without relying on chat history.
 
 ### D15. Application ID Update
-- **Status**: **Implemented (Uncommitted)** (requested by user on 2026-11-28).
+- **Status**: **Approved & Committed** (`ae22c9b`; requested by user on 2026-11-28).
 - **Decision**: Change `applicationId` in `app/build.gradle.kts` from `com.personal.autofilemover` to `com.robertsky.autofilemover`, keeping `namespace` and Kotlin source packages at `com.personal.autofilemover`.
 - **Rationale**: Uses the author's personal reverse-domain identifier for the installed Android app while avoiding unnecessary source-package churn. Note that Android treats the new `applicationId` as a separate app from any prior `com.personal.autofilemover` installation.
 
 ### D16. Follow-Up OWASP MASVS v2.1.0 Audit Remediations (Updates D13)
-- **Status**: **Implemented (Uncommitted)** (approved by user on 2026-11-28).
+- **Status**: **Approved & Committed** (`fb5c21c`; approved by user on 2026-11-28).
 - **Decision**:
   - **One-Time AEAD Migration & Plaintext Rejection (`SecureStorageCodec.kt`, `TransferLedger.kt`, `ActivityLogRepository.kt`, `AutoFileMoverApp.kt`)**: Gate legacy plaintext JSON decoding in `KeyStoreAeadStorageCodec` on KeyStore key absence (`!hasExistingKey()`), immediately re-encode legacy plaintext ledger/log files on load (`StorageCodec.needsReencode`), and seal the migration flag (`sealLegacyMigration()`) after startup so forged plaintext cannot bypass AES-256-GCM authentication.
   - **Mandatory Local HMAC Sidecar (`RuleRepository.kt`, `RuleBackupAgent.kt`, `AutoFileMoverApp.kt`)**: Require `config.json.mac` by default whenever `integrityMac != null` (gated on `KeyStoreHmacIntegrity.hasExistingKey()` at startup for seamless upgrade), compute HMAC before overwriting `config.json` without swallowing write errors, and permit missing `.mac` only during `RuleBackupAgent.onRestoreFinished()` (`requireIntegrityMac = false`), which immediately disables rules and mints a fresh local `.mac`.
@@ -141,9 +141,20 @@ This document records durable architectural, technical, product, and workflow de
   - **Watcher Path & Ancestor Symlink Validation (`FolderWatcherManager.kt`, `FileWatcherService.kt`)**: Pass `allowedRoots` and `forbiddenPaths` into `FolderWatcherManager` and validate each watched directory with `TransferRule.validateFolderPath(...)` and `hasSymlinkComponent(...)` before starting `FileObserver`.
 - **Rationale**: Closes MAC-stripping and plaintext-downgrade bypasses in local storage, eliminates the residual TOCTOU window prior to `SecureDirectoryStream` deletion, and enforces path/symlink defense-in-depth before attaching `inotify` watchers.
 
+### D17. Global Plugin Location
+- **Status**: User-confirmed and committed as `7151f07` (2026-11-28).
+- **Decision**: Remove the 529 tracked files under `.agents/plugins/` because the user moved them to the global plugins directory. Do not restore repository copies.
+- **Scope**: This commit removes repository copies only; global location and contents were not independently inspected.
+
+### D18. Release Signing and Tag Releases (Formerly P1)
+- **Status**: Approved and implemented; user approved the implementation and documentation commit on 2026-11-28. Included in the release-signing delivery commit.
+- **Decision**: Read release signing settings from environment variables first, with gitignored local.properties fallback. Allow unsigned contributor builds when all settings are absent; reject partial settings and require signing when REQUIRE_RELEASE_SIGNING=true (release CI).
+- **Workflow**: Only pushed v* tags; release environment; pinned checkout/Java actions; tests before key decoding; signed and shrunk release; signature and tag/version verification; APK/checksum publication; temporary key removal with always(). No PR trigger or persisted checkout credential.
+- **Rationale**: Keep a stable permanent identity for in-place sideload updates without storing key material in source control or publishing unsigned artifacts.
+- **Authorization boundary**: Approval covers implementation, local disposable-key verification, and committing the verified changes with updated docs. User explicitly prohibited pushing. Permanent key creation, remote secret/environment configuration, tag push, and publication remain pending. Setup is documented in README.md.
+
 ---
 
 ## Proposals & Open Conflicts
-- **P1 (Proposed — Not Approved)**: Add a release signing keystore for `assembleRelease` rather than sideloading debug-signed APKs. *Do not implement unless explicitly requested.*
 - **P2 (Proposed — Not Approved)**: Add recursive subfolder watching for nested source directories. *Do not implement unless explicitly requested.*
 - **Open Conflicts**: None currently recorded.
