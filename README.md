@@ -24,10 +24,16 @@ This app was built to solve a specific personal workflow: **syncing only RAW pho
 
 By automatically moving RAW image files (such as `.dng`) into a dedicated folder as soon as they are captured, Immich's backup album selection can be pointed strictly at that folder—allowing only RAW photos to be backed up to Immich without pulling in regular JPEGs, screenshots, or other media. Combined with optional auto-deletion, it can also help keep local phone storage tidy after photos have had time to sync.
 
+## Screenshots
+
+| Main Screen | Edit Transfer Rule | Folder Picker (`Pictures/Raw`) |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/main-screen.png" alt="Main screen showing background monitoring and active transfer rule" width="260" /> | <img src="docs/screenshots/edit-rule.png" alt="Edit Transfer Rule dialog" width="260" /> | <img src="docs/screenshots/raw-folder-picker.png" alt="Folder picker showing Pictures/Raw with DNG files" width="260" /> |
+
 ## Requirements
 
 - **Minimum Android Version:** **Android 11** (*Red Velvet Cake*, API level 30)
-- **Target Android Version:** Android 16 (API level 36)
+- **Target Android Version:** Defined in [`app/build.gradle.kts`](app/build.gradle.kts) (currently Android 16, API level 36)
 - **Required / Recommended Permissions:**
   - **All Files Access** (`MANAGE_EXTERNAL_STORAGE`) — required to watch folders and move files across shared storage.
   - **Notifications** (`POST_NOTIFICATIONS`) — required on Android 13+ to display the foreground monitoring notification.
@@ -43,7 +49,7 @@ For now, **AutoFileMover is not available on the Google Play Store** and **can o
 3. If prompted, allow **Install unknown apps** for your file manager and confirm the installation.
 
 ### Option 2: Build and install via ADB
-Requires JDK 17+ and the Android SDK (`adb`).
+Requires JDK 18 (preferred; JDK 17+ supported) and the Android SDK (`adb`).
 
 ```bash
 # Build the debug APK
@@ -161,6 +167,24 @@ This project was created with the assistance of AI coding tools, guided and dire
 - **Testing & documentation:** Writing the JUnit unit test suite and project documentation (including this README).
 
 All requirements, feature direction, and on-device testing decisions are driven by the author. Because much of the code is AI-generated, please review the source code if you have security concerns and always keep backups of important files.
+
+## Running Tests & Contributing
+
+Contributions are welcome! Before opening a pull request, please run the unit test suite (JDK 18 preferred; JDK 17+ supported):
+
+```bash
+# Run JVM unit tests
+./gradlew testDebugUnitTest --no-daemon
+
+# Build a debug APK
+./gradlew assembleDebug --no-daemon
+```
+
+On Windows PowerShell, use `.\gradlew.bat` instead of `./gradlew`.
+
+When contributing:
+- Keep changes focused and add or update unit tests for any logic or security-related changes.
+- Avoid committing signing keys, passwords, or `local.properties`.
 
 ## Bug Reports & Feature Requests
 
